@@ -22,9 +22,9 @@ def load_json():  # load the existing dictionaries from the monitor json file
 
 # saves the returned dictionary value into new_hashes
 
-def update_json(new_hashes):  # dump the value into the monitor.json file
+def update_json(new_hashes, folder_path):  # dump the value into the monitor.json file
     baseline = {
-        "folder_path": userEnterFolderPath,
+        "folder_path": folder_path,
         "files": new_hashes
     }
     with open(filePath, "w") as file:
@@ -215,7 +215,7 @@ if __name__ == '__main__':
     new_hashes = {}
     folderPath = {}
     skipped_list = []
-
+    file_path = userEnterFolderPath
     try:
         if os.path.exists(filePath):
             returnedDic = load_json()
@@ -241,7 +241,7 @@ if __name__ == '__main__':
 
             printSummary()
 
-            update_json(new_hashes)
+            update_json(new_hashes, userEnterFolderPath)
 
             userAccessSkippedFiles()
 
@@ -254,7 +254,7 @@ if __name__ == '__main__':
 
             new_hashes, skipped_list = result
 
-            update_json(new_hashes)
+            update_json(new_hashes, userEnterFolderPath)
 
             print("No baseline found")
             print("Initial baseline created successfully")

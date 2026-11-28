@@ -37,8 +37,6 @@ def test_validate_folder(tmp_path):
 
 def test_comparison_unchanged(tmp_path, monkeypatch):
     file_path = tmp_path / "test_comparison.txt"
-    #     new_hashes, skipped_list, savedFileWithHashes
-    #     Unchanged
     current_scan = {file_path: "abcdef1234"}
     previous_scan = {file_path: "abcdef1234"}
     skipped_scan = []
@@ -162,12 +160,14 @@ def test_updated_json(tmp_path, monkeypatch):
     assert filePath.exists()
     assert expected == jsonFile
 
+
 def test_load_json_empty_file(tmp_path, monkeypatch):
     filePath = tmp_path / "monitor.json"
     filePath.touch()
     monkeypatch.setattr(monitor, "filePath", filePath)
     with pytest.raises(json.JSONDecodeError):
         load_json()
+
 
 def test_missing_file(tmp_path, monkeypatch):
     filePath = tmp_path / "monitor.json"
@@ -176,3 +176,184 @@ def test_missing_file(tmp_path, monkeypatch):
         load_json()
 
 
+def test_json_valid_file(tmp_path, monkeypatch):
+    filePath = tmp_path / "monitor.json"
+    monkeypatch.setattr(monitor, "filePath", filePath)
+    sample = {
+        "testing.txt": "abc1234",
+        "nature.jpg": "6tr23"
+    }
+    with open(filePath, "w") as file:
+        sampled = json.dump(sample, file)
+
+    loaded_json = load_json()
+    assert loaded_json == sample
+
+
+def test_nested_structure(tmp_path, monkeypatch):
+    firstFolder = tmp_path / "first"
+    secondFolder = firstFolder / "second"  # Created a nested folder aka subdirectory
+    firstFolder.mkdir()
+    secondFolder.mkdir()
+    firstFile = firstFolder / "file.txt"  # Created each file in each folder
+    firstFile.write_text("Hello")  # Write a value in it
+    secondFile = secondFolder / "image.jpg"
+    secondFile.write_text("Hello World")
+    monkeypatch.setattr("builtins.input",
+                        lambda _="": "n")  # Mock the inputs, default is n if 1 parameter is given, else 0
+    new_hashes, skipped_list = folderScan(firstFolder)
+    firstFileHashValue = calculate_hash(firstFile)  # Indivisually calculated the hash values
+    secondFileHashValue = calculate_hash(secondFile)
+    expectedHash = {  # Make sure that we use the relative path i.e file.txt
+        "file.txt": firstFileHashValue,
+        "second/image.jpg": secondFileHashValue
+    }
+    assert expectedHash == new_hashes
+    assert len(skipped_list) == 0
+
+
+def test_folder_with_no_files(tmp_path, monkeypatch):
+    folder = tmp_path / "tempFolder"  # Created a temp folder
+    folder.mkdir()
+    monkeypatch.setattr("builtins.input", lambda _="": "n")  # Input values by default n
+    with pytest.raises(SystemExit):  # Checks if it creates a sys.exit() then call the folderScan(folder) inside it
+        folderScan(folder)
+
+
+def test_skipped_files_and_deletion_detection(tmp_path, monkeypatch):
+    prevBaseline = {  # Creating a baseline containing two files
+        "first.txt": "aba33",
+        "second.txt": "cbd334"
+    }
+    currentBaseline = {  # Current scan with only one file from the previous Scan
+        "first.txt": "aba33"
+    }
+
+    skippedScan = ["second.txt"]  # Checking the file isnt deleted it was moved to skipped list
+    monkeypatch.setattr(monitor, "countDeletedFiles", 0)  # Resetting the counter to 0 for each assertion
+    comparison(currentBaseline, skippedScan, prevBaseline)  # passing the values
+    assert countUnchangedFiles == 0
+
+
+def test_empty_dictionary_comparison(tmp_path, monkeypatch):
+    currentBaseline = {}
+    previousBaseline = {}
+    skipped_list = []
+    # Checking if the global counters doesn't change after each iteration as all the dict are empty
+    monkeypatch.setattr(monitor, "countDeletedFiles", 0)
+    monkeypatch.setattr(monitor, "countUnchangedFiles", 0)
+    monkeypatch.setattr(monitor, "countModifiedFiles", 0)
+    monkeypatch.setattr(monitor, "countNewFilesDetected", 0)
+    comparison(currentBaseline, skipped_list, previousBaseline)
+    assert monitor.countUnchangedFiles == 0
+    assert monitor.countNewFilesDetected == 0
+    assert monitor.countDeletedFiles == 0
+    assert monitor.countModifiedFiles == 0
+
+
+def test_empty_current_with_previous_contains(tmp_path, monkeypatch):
+    currentBaseline = {}  # Empty dictionary
+    previousBaseline = {
+        # Previous dictionary with values, this helps in understanding if the file was skipped or deleted
+        "name.txt": "332abc"
+    }
+    skipped_list = []  # File was not skipped confirmed
+    monkeypatch.setattr(monitor, "countDeletedFiles", 0)  # Resetting the counter to 0
+    comparison(currentBaseline, skipped_list, previousBaseline)
+    assert monitor.countDeletedFiles == 1  # Checking if the file is deleted the counter should move to 1
+
+
+def test_folder_scan_with_invalid_dir(tmp_path):
+    folder = tmp_path / "first"
+    result = folderScan(folder)
+    assert result is None
+
+
+def test_check_invalid_extension_by_user(tmp_path, monkeypatch):
+    folder = tmp_path / "first"
+    folder.mkdir()
+    file2 = folder / "first.txt"
+    file = folder / "movie.mkv"
+    file.write_text("Hello World")
+    file2.write_text("Hello")
+    inputs = ["y", ".zzz", ".mkv", "n"]
+    iterate_choices = iter(inputs)
+    monkeypatch.setattr("builtins.input", lambda _: next(iterate_choices))
+    new_hash, skipped_list = folderScan(folder)
+    assert "first.txt" in new_hash
+    assert "first.txt" not in skipped_list
+    assert "movie.mkv" in skipped_list
+    assert "movie.mkv" not in new_hash
+
+def test_existing_baseline_overwrite(tmp_path, monkeypatch):
+    folder = tmp_path / "first"
+    folder.mkdir()
+    file = folder / "monitor.json"
+    monkeypatch.setattr(monitor, "filePath", file)
+    sample = {
+        "test.txt" : "abc123",
+        "movie.mkv" : "rr3sc"
+    }
+    with open(file, "w") as file:
+        json.dump(sample, file)
+    newSample = {
+        "series.mp4" : "zzbcre3",
+        "jump.jpg" : "tbe34"
+    }
+    update_json(newSample, folder)
+    loadedJson = load_json()
+    expectedHash = {
+        "folder_path" : str(folder),
+        "files" : newSample
+    }
+    assert loadedJson == expectedHash
+
+def test_folder_containing_excluded_files(tmp_path, monkeypatch):
+    folder = tmp_path / "first"
+    folder.mkdir()
+    firstFile = folder / "test.txt"
+    secondFile = folder / "movie.mp4"
+    firstFile.write_text("Hello im going out")
+    secondFile.write_text("good night")
+    inputs = ["y", ".txt", "y", ".mp4"]
+    input_iterator = iter(inputs)
+    monkeypatch.setattr("builtins.input", lambda _: next(input_iterator))
+    with pytest.raises(SystemExit):
+        folderScan(folder)
+def test_integeration(tmp_path, monkeypatch):
+    folder = tmp_path / "first"
+    folder.mkdir()
+    file = tmp_path / "monitor.json"
+    file2 = folder / "test.txt"
+    file3 = folder / "image.jpg"
+    file2.write_text("This is a testing file")
+    file3.write_text("Nature Image")
+    monkeypatch.setattr(monitor, "filePath", file)
+    monkeypatch.setattr("builtins.input", lambda _="": "n")
+    assert not file.exists()
+    new_hashes, skipped_list = folderScan(folder)
+    update_json(new_hashes, folder)
+    expected = {
+        "folder_path" : str(folder),
+        "files" : new_hashes
+    }
+    assert expected == load_json() #load_json() reads the updated dictionary
+
+def test_existing_baseline_workflow(tmp_path, monkeypatch):
+    folder = tmp_path / "first"
+    folder.mkdir()
+    file = folder / "test.txt"
+    file.write_text("Hello World")
+    monkeypatch.setattr(monitor, "countModifiedFiles", 0)
+    monkeypatch.setattr("builtins.input", lambda _="": "n")
+    new_hashes, skipped_list = folderScan(folder)
+    update_json(new_hashes, folder)
+    file.write_text("Hello")
+    new_hash, skipList = folderScan(folder)
+    previousBaseline = load_json()
+    comparison(new_hash, skipList, previousBaseline["files"])
+    update_json(new_hash, folder)
+    currentBaseline = load_json()
+    assert monitor.countModifiedFiles == 1
+    assert previousBaseline["files"] != currentBaseline["files"]
+    assert currentBaseline["files"] == new_hash

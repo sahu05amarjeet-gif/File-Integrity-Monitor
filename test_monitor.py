@@ -343,17 +343,17 @@ def test_existing_baseline_workflow(tmp_path, monkeypatch):
     folder = tmp_path / "first"
     folder.mkdir()
     file = folder / "test.txt"
-    file.write_text("Hello World")
-    monkeypatch.setattr(monitor, "countModifiedFiles", 0)
-    monkeypatch.setattr("builtins.input", lambda _="": "n")
-    new_hashes, skipped_list = folderScan(folder)
-    update_json(new_hashes, folder)
-    file.write_text("Hello")
-    new_hash, skipList = folderScan(folder)
-    previousBaseline = load_json()
-    comparison(new_hash, skipList, previousBaseline["files"])
-    update_json(new_hash, folder)
-    currentBaseline = load_json()
-    assert monitor.countModifiedFiles == 1
-    assert previousBaseline["files"] != currentBaseline["files"]
-    assert currentBaseline["files"] == new_hash
+    file.write_text("Hello World") #Created a new file with some text in it
+    monkeypatch.setattr(monitor, "countModifiedFiles", 0) #Reset the counter to 0
+    monkeypatch.setattr("builtins.input", lambda _="": "n") #Input = "n"
+    new_hashes, skipped_list = folderScan(folder) #Calculate the hash of the folder
+    update_json(new_hashes, folder) #Update the folder in the main json file like the structure {folder_path : ... //next line// files : OLD HASH}
+    file.write_text("Hello") #Updates the text
+    new_hash, skipList = folderScan(folder) #If the text was updated then so the hash value will be
+    previousBaseline = load_json() #Load the previous json.. why? to get the previous hash for comparison if the value has been changed
+    comparison(new_hash, skipList, previousBaseline["files"]) #We don't want entire dictionary of the old hash just the files which store the hash value
+    update_json(new_hash, folder) #Update it so the new hash will be saved into the json like {folder_path : ... //next line// files : NEW HASH}
+    currentBaseline = load_json() #Loads the new hash
+    assert monitor.countModifiedFiles == 1 #If counter updates that means the file has been modified
+    assert previousBaseline["files"] != currentBaseline["files"]  #the hash of both the baselines shouldn't match
+    assert currentBaseline["files"] == new_hash #currentBaseline's hash should match new hash

@@ -53,6 +53,7 @@ def calculate_hash(file_path):
 def folderScan(userEnterFolderPath):
     new_hashes = {}
     skipped_list = []
+    excluded_extension = []
     validExtensions = (
         ".jpg", ".jpeg", ".pdf", ".png", ".mkv", ".mov", ".mp4",
         ".wav", ".avi", ".mp3", ".gif", ".svg", ".webp", ".doc",
@@ -89,22 +90,22 @@ def folderScan(userEnterFolderPath):
         while not validateTheInput.endswith(validExtensions):
             print("ERROR! Not a valid file extension")
             print("==============================================================================")
-            validateTheInput = input("Enter the extension you want to exclude:(ex: .pdf, .mkv): ").lower()
+            validateTheInput = input("Enter the extension you want to exclude:(ex: .pdf, .mkv): ").lower().strip()
             print("==============================================================================")
-
+        excluded_extension.append(validateTheInput)
         print("==============================================================")
-        doubleInput = input("Do you want to skip more files?:(Y/N): ").lower()
+        doubleInput = input("Do you want to skip more files?:(Y/N): ").lower().strip()
         print("==============================================================")
         if doubleInput == 'y':
             print("==============================================================================")
-            validateDoubleInput = input("Enter the extension you want to exclude:(ex: .pdf, .mkv): ").lower()
+            validateDoubleInput = input("Enter the extension you want to exclude:(ex: .pdf, .mkv): ").lower().strip()
             print("==============================================================================")
-
             while not validateDoubleInput.endswith(validExtensions):
                 print("ERROR! Not a valid file extension")
                 print("==============================================================================")
-                validateDoubleInput = input("Enter the extension you want to exclude:(ex: .pdf, .mkv): ").lower()
+                validateDoubleInput = input("Enter the extension you want to exclude:(ex: .pdf, .mkv): ").lower().strip()
                 print("==============================================================================")
+            excluded_extension.append(validateDoubleInput)
         elif doubleInput == 'n':
             pass
         else:
@@ -138,7 +139,7 @@ def folderScan(userEnterFolderPath):
             print(f"'{file}'")
         print(f"Your '{userEnterFolderPath}' contains only excluded file(s)")
         sys.exit()
-    return new_hashes, skipped_list  # Always save the return value in the variable. One line can return mulitple return variables
+    return new_hashes, skipped_list, excluded_extension  # Always save the return value in the variable. One line can return mulitple return variables
 
 
 def validDateFolder(file_path):
@@ -235,7 +236,7 @@ if __name__ == '__main__':
             if result is None:
                 print("ERROR! Path not found")
                 sys.exit()
-            new_hashes, skipped_list = result
+            new_hashes, skipped_list, excluded_extension = result
 
             comparison(new_hashes, skipped_list, savedFilesWithHash)
 
@@ -252,7 +253,7 @@ if __name__ == '__main__':
                 print("ERROR! Path not found")
                 sys.exit()
 
-            new_hashes, skipped_list = result
+            new_hashes, skipped_list, excluded_extension = result
 
             update_json(new_hashes, userEnterFolderPath)
 

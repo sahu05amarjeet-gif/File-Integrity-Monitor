@@ -87,7 +87,7 @@ def test_folder_scan_new_hashes(tmp_path, monkeypatch):
     first_file.write_text("Hello World!")
     second_file.write_text("Hello")
     folder_scan = folderScan(first_folder)
-    hashes, skipped = folderScan(first_folder)
+    hashes, skipped, excluded_extension = folderScan(first_folder)
     first_file_hash = calculate_hash(first_file)
     second_file_hash = calculate_hash(second_file)
     total = {"first_text.txt": first_file_hash,  # Relative file path name
@@ -107,11 +107,12 @@ def test_folder_exclusion(tmp_path, monkeypatch):
     photos.write_text("doraemon-and-nobita")
     pdfs = folder / "document.pdf"
     pdfs.write_text("school_docs")
-    hashes, skipped_list = folderScan(folder)
+    hashes, skipped_list, excluded_extension = folderScan(folder)
     assert "photo.jpg" in skipped_list
     assert "notes.txt" in hashes
     assert "document.pdf" in hashes
     assert "photo.jpg" not in hashes
+    assert excluded_extension == [".jpg"]
 
 
 def test_folder_multiple_exclusion(tmp_path, monkeypatch):
@@ -129,7 +130,7 @@ def test_folder_multiple_exclusion(tmp_path, monkeypatch):
     text.write_text("encryption")
     movie = folder / "movie.mkv"
     movie.write_text("lost-1080p-fhd")
-    hashes, skipped_file = folderScan(folder)
+    hashes, skipped_file, excluded_extension = folderScan(folder)
 
     assert "movie.mkv" in skipped_file
     assert "document.pdf" in skipped_file
@@ -137,6 +138,7 @@ def test_folder_multiple_exclusion(tmp_path, monkeypatch):
     assert "text.txt" in hashes
     assert "movie.mkv" not in hashes
     assert "document.pdf" not in hashes
+    assert excluded_extension == [".mkv", ".pdf"]
 
 
 def test_updated_json(tmp_path, monkeypatch):
@@ -201,7 +203,7 @@ def test_nested_structure(tmp_path, monkeypatch):
     secondFile.write_text("Hello World")
     monkeypatch.setattr("builtins.input",
                         lambda _="": "n")  # Mock the inputs, default is n if 1 parameter is given, else 0
-    new_hashes, skipped_list = folderScan(firstFolder)
+    new_hashes, skipped_list, excluded_extension = folderScan(firstFolder)
     firstFileHashValue = calculate_hash(firstFile)  # Indivisually calculated the hash values
     secondFileHashValue = calculate_hash(secondFile)
     expectedHash = {  # Make sure that we use the relative path i.e file.txt
@@ -279,7 +281,7 @@ def test_check_invalid_extension_by_user(tmp_path, monkeypatch):
     inputs = ["y", ".zzz", ".mkv", "n"]
     iterate_choices = iter(inputs)
     monkeypatch.setattr("builtins.input", lambda _: next(iterate_choices))
-    new_hash, skipped_list = folderScan(folder)
+    new_hash, skipped_list, excluded_extension = folderScan(folder)
     assert "first.txt" in new_hash
     assert "first.txt" not in skipped_list
     assert "movie.mkv" in skipped_list
@@ -331,7 +333,7 @@ def test_integeration(tmp_path, monkeypatch):
     monkeypatch.setattr(monitor, "filePath", file)
     monkeypatch.setattr("builtins.input", lambda _="": "n")
     assert not file.exists()
-    new_hashes, skipped_list = folderScan(folder)
+    new_hashes, skipped_list, excluded_extension = folderScan(folder)
     update_json(new_hashes, folder)
     expected = {
         "folder_path" : str(folder),
@@ -346,10 +348,10 @@ def test_existing_baseline_workflow(tmp_path, monkeypatch):
     file.write_text("Hello World") #Created a new file with some text in it
     monkeypatch.setattr(monitor, "countModifiedFiles", 0) #Reset the counter to 0
     monkeypatch.setattr("builtins.input", lambda _="": "n") #Input = "n"
-    new_hashes, skipped_list = folderScan(folder) #Calculate the hash of the folder
+    new_hashes, skipped_list, excluded_extension = folderScan(folder) #Calculate the hash of the folder
     update_json(new_hashes, folder) #Update the folder in the main json file like the structure {folder_path : ... //next line// files : OLD HASH}
     file.write_text("Hello") #Updates the text
-    new_hash, skipList = folderScan(folder) #If the text was updated then so the hash value will be
+    new_hash, skipList, excluded_extension = folderScan(folder) #If the text was updated then so the hash value will be
     previousBaseline = load_json() #Load the previous json.. why? to get the previous hash for comparison if the value has been changed
     comparison(new_hash, skipList, previousBaseline["files"]) #We don't want entire dictionary of the old hash just the files which store the hash value
     update_json(new_hash, folder) #Update it so the new hash will be saved into the json like {folder_path : ... //next line// files : NEW HASH}

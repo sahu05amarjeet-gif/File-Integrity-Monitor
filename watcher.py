@@ -27,7 +27,7 @@ class SentinelHandler(FileSystemEventHandler):
             return
         self.debounce_file(event.src_path)
 
-    def on_modified(self, event):
+    def on_modified(self,event):
         if event.is_directory:
             return
         print(f"File modified: {event.src_path}")

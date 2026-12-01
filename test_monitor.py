@@ -1,4 +1,5 @@
 import hashlib
+import os
 from json import JSONDecodeError
 
 import pytest
@@ -369,4 +370,18 @@ def test_existing_key(tmp_path):
     sec_secret_keys = handler.generate_secret_keys(tmp_path)
     assert first_secret_keys == sec_secret_keys
     assert (tmp_path / "secret.key").read_bytes() == first_secret_keys
+
+def test_invalid_key(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    temp_dir = tmp_path / "first"
+    temp_dir.mkdir(exist_ok=True) #Idempotent python creates if the file doesnt exists if already exists then doesnt return the Error
+    invalid_secret_file = temp_dir / "secret.key"
+    invalid_key = invalid_secret_file.write_bytes(os.urandom(16)) #Trying smaller value which makes it invalid
+    with pytest.raises(SystemExit):
+        valid_key = handler.generate_secret_keys(temp_dir)
+
+
+
+
+
 

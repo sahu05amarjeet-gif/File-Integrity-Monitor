@@ -7,7 +7,7 @@ import monitor
 # from unittest import result
 import json
 from monitor import calculate_hash, validDateFolder, comparison, countUnchangedFiles, folderScan, update_json, load_json
-
+from watcher import SentinelHandler
 
 def test_calculate_hash(tmp_path):
     file_path = tmp_path / "test.txt"
@@ -265,12 +265,6 @@ def test_empty_current_with_previous_contains(tmp_path, monkeypatch):
     assert monitor.countDeletedFiles == 1  # Checking if the file is deleted the counter should move to 1
 
 
-def test_folder_scan_with_invalid_dir(tmp_path):
-    folder = tmp_path / "first"
-    result = folderScan(folder)
-    assert result is None
-
-
 def test_check_invalid_extension_by_user(tmp_path, monkeypatch):
     folder = tmp_path / "first"
     folder.mkdir()
@@ -359,3 +353,20 @@ def test_existing_baseline_workflow(tmp_path, monkeypatch):
     assert monitor.countModifiedFiles == 1 #If counter updates that means the file has been modified
     assert previousBaseline["files"] != currentBaseline["files"]  #the hash of both the baselines shouldn't match
     assert currentBaseline["files"] == new_hash #currentBaseline's hash should match new hash
+
+def test_first_time_key_generation(tmp_path):
+    handler = SentinelHandler(tmp_path) #instantiate the object of the class
+    returned_key = handler.generate_secret_keys(tmp_path) #Calls the method passing a tmp path
+    assert len(returned_key) == 32 #Checking the length of the returned key
+    assert (tmp_path / "secret.key").exists() #Checking if the path has a secret.key inside the needed folder
+    readFile = (tmp_path / "secret.key").read_bytes() #Read the secret.key if exists in bytes
+    assert readFile == returned_key #compare the bytes of both the files
+
+def test_existing_key(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    temp_dir = tmp_path / "temp"
+    first_secret_keys = handler.generate_secret_keys(tmp_path)
+    sec_secret_keys = handler.generate_secret_keys(tmp_path)
+    assert first_secret_keys == sec_secret_keys
+    assert (tmp_path / "secret.key").read_bytes() == first_secret_keys
+

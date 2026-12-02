@@ -11,24 +11,29 @@ countUnchangedFiles = 0
 countNewFilesDetected = 0
 countDeletedFiles = 0
 skipped_list_count = 0
-filePath = "monitor.json"
+monitorPath = "monitor.json"
 
 
-def load_json():  # load the existing dictionaries from the monitor json file
-    with open(filePath, "r") as file:
+def load_json(monitorPath=None):  # load the existing dictionaries from the monitor json file
+    if monitorPath is None:
+        monitorPath = "monitor.json"
+    with open(monitorPath, "r") as file:
         loadedJson = json.load(file)
         return loadedJson
 
 
 # saves the returned dictionary value into new_hashes
 
-def update_json(new_hashes, folder_path):  # dump the value into the monitor.json file
+def update_json(new_hashes, folder_path, monitorPath=None):  # dump the value into the monitor.json file
+    if monitorPath is None:
+        monitorPath = "monitor.json"
     baseline = {
-        "folder_path": folder_path,
+        "folder_path": str(folder_path),
         "files": new_hashes
     }
-    with open(filePath, "w") as file:
-        json.dump(baseline, file, default=str)
+    with open(monitorPath, "w") as file: #Updating the path from file_path to monitorPath
+        #If the baseline is created, it should be inside the monitorPath not the filePath.
+        json.dump(baseline, file, indent=4)
 
 
 def printSummary():
@@ -218,7 +223,7 @@ if __name__ == '__main__':
     skipped_list = []
     file_path = userEnterFolderPath
     try:
-        if os.path.exists(filePath):
+        if os.path.exists(monitorPath):
             returnedDic = load_json()
 
             savedFolderPath = Path(returnedDic["folder_path"]).resolve()

@@ -2,13 +2,16 @@ import json
 import sys
 import time
 import secrets
+from json import JSONDecodeError
 from xml.sax import handler
 import os
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
 from threading import Timer, Lock
-from monitor import calculate_hash, folderScan, load_json
+from monitor import calculate_hash, folderScan, load_json, update_json
 from pathlib import Path
+import hmac
+
 
 
 class SentinelHandler(FileSystemEventHandler):
@@ -56,11 +59,84 @@ class SentinelHandler(FileSystemEventHandler):
                 return loaded_file_key
 
     def generate_hmac(self, baseline, secret_key):
-        jsonBaseLineString = json.dumps(baseline, sort_keys=True,
-                                        separators=(",", ":"))  # Converts baseline dict to consistent
+        jsonBaseLineString = json.dumps(baseline, sort_keys=True, separators=(",", ":"))  # Converts baseline dict to consistent
         # deterministic JSON string.
-        convert_json_string = jsonBaseLineString.encode("utf-08")
-        # convert_secret_key =
+        convert_json_string = jsonBaseLineString.encode("utf-8") #converting the string to byte using utf -8 encoding
+        convert_secret_key = hmac.new(secret_key, msg=convert_json_string, digestmod="SHA-256")
+        generatedHmac =  convert_secret_key.hexdigest() #hexdigest() returns the digest as a hexadecimal string and digest() returns as a raw bytes
+        return generatedHmac
+
+    def save_hmac(self, baseline, secret_key, baselinePath=None):
+        previouslyGeneratedHmac = self.generate_hmac(baseline, secret_key)
+        data = {"hmac" : previouslyGeneratedHmac} #Makes sure that our hmac values are saved like this.
+        if baselinePath is None: #If baseline Path is provided it uses that path, if none it defaults to below value
+            baselinePath = "baseline_auth.json"
+        with open(baselinePath, "w") as file:
+            json.dump(data, file, indent=4) #Stores the previously generated hmac values into the json
+
+    def load_hmac(self, baselinePath=None):
+        if baselinePath is None:
+            baselinePath = "baseline_auth.json"
+        with open(baselinePath, "r") as file:
+            load_saved_hmac_file = json.load(file)["hmac"] #retrieve the "hmac" value from the file which is the key
+        return load_saved_hmac_file
+
+    def verify_the_baseline(self, monitorPath,  baselinePath, new_hash, tar_path, key_dir = None):
+        try:
+            if monitorPath is None:
+                monitorPath = "monitor.json"
+            if baselinePath is None:
+                baselinePath = "baseline_auth.json"
+
+            if Path(monitorPath).exists() and Path(baselinePath).exists():
+                if key_dir is None:
+                    key_dir = Path.home() / ".sentinelfs"
+                key_file = key_dir / "secret.key"
+                if not key_file.exists(): #Checking at the start if the key file exists or not
+                    print("ALERT: Key doesnt exists")
+                    return False
+                else:
+                    retrieveExistingKey = self.generate_secret_keys(key_dir) #Retrieving the key using the key_dir as the value which is None bydefault
+                    if len(retrieveExistingKey) != 32: print("Invalid Key Length"); return False
+                    load_previous_baseline = load_json(monitorPath) #load the previous baseline
+                    loaded_previous_hmac_value = self.load_hmac(baselinePath) #load the previous hmac value
+                    #This will help in comparing the new hmac value and the previous hmac value
+                    fresh_hmac_value = self.generate_hmac(load_previous_baseline, retrieveExistingKey) #Fresh hmac value
+                    comparing_hmac = hmac.compare_digest(loaded_previous_hmac_value, fresh_hmac_value)
+                    #If the value doesn't matches return False else True
+                    if not comparing_hmac:
+                        print("ALERT: BASELINE TAMPERING")
+                        return False
+                    else:
+                        return True
+
+            elif Path(monitorPath).exists() and not Path(baselinePath).exists():
+                print("ALERT: BASELINE AUTHENTICATION NOT FOUND")
+                return False
+
+            elif not Path(monitorPath).exists() and Path(baselinePath).exists():
+                print("INCONSISTENT STATE")
+                return False
+
+            else: #If both of the .json doesn't exists then create them.
+                received_new_hash_from_initial_scan = new_hash #Get he hashes created on the initial scan by folderScan()
+                update_json(received_new_hash_from_initial_scan, tar_path, monitorPath) #Pass in the hash and monitor.json path to create the .json if not exists
+                # Target_path is the path entered by user we have to pass that value
+                retrieve_existing_secret_key = self.generate_secret_keys(key_dir)#load the existing secret key
+                if len(retrieve_existing_secret_key) != 32: #Check if the retrived key has the exact length of 32 not less than that.
+                    print("Invalid 'Key' length")
+                    return False
+                newly_generated_baseline = load_json(monitorPath)
+                self.save_hmac(newly_generated_baseline, retrieve_existing_secret_key, baselinePath) #saves the secret key in the baseline's path
+                return True
+
+        except json.JSONDecodeError:
+            print("Invalid JSON")
+            return False
+        except KeyError:
+            print("KEY is missing")
+            return False
+
 
     def on_created(self, event):
         if event.is_directory:
@@ -167,8 +243,8 @@ if __name__ == '__main__':
     handler.current_hashes.update(new_hashes)  # This populates the initial empty current_hashes with the intial scan results
     print(handler.current_hashes)
     loadedJson = load_json()
-    # secret_code, handler.generate_secret_keys()
-    # handler.generate_hmac(loadedJson, )
+    key_file = handler.generate_secret_keys()
+    handler.generate_hmac(loadedJson, key_file)
     handler.excluded_extension.extend(excluded_extension)  # Appends the excluded extensions to the class, but we used
     # extension instead of append so that we can add each of it's element of an existing list
     observer.schedule(handler, path=target_path, recursive=True)  # Schedule the handling on the path with recursive file monitoring

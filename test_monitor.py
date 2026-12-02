@@ -145,51 +145,43 @@ def test_folder_multiple_exclusion(tmp_path, monkeypatch):
 def test_updated_json(tmp_path, monkeypatch):
     folder = tmp_path / "userEnterFolder"
     folder.mkdir()
-    filePath = tmp_path / "monitor.json"
-    monkeypatch.setattr(monitor, "filePath", filePath)
+    monitorPath = tmp_path / "monitor.json"
     sample = {"test.txt": "assd223",
               "test2.jpg": "d13213s"}
-    if filePath.exists():
-        jsonFile = load_json()
-    else:
-        update_json(sample, folder)
-        jsonFile = load_json()
+    update_json(sample, folder, monitorPath)
+    jsonFile = load_json(monitorPath)
 
     expected = {
         "folder_path": str(folder),
         "files": sample
     }
     # Check edge cases
-    assert filePath.exists()
+    assert monitorPath.exists()
     assert expected == jsonFile
 
 
 def test_load_json_empty_file(tmp_path, monkeypatch):
-    filePath = tmp_path / "monitor.json"
-    filePath.touch()
-    monkeypatch.setattr(monitor, "filePath", filePath)
+    monitorPath = tmp_path / "monitor.json"
+    monitorPath.touch()
     with pytest.raises(json.JSONDecodeError):
-        load_json()
-
+        load_json(monitorPath)
 
 def test_missing_file(tmp_path, monkeypatch):
-    filePath = tmp_path / "monitor.json"
-    monkeypatch.setattr(monitor, "filePath", filePath)
+    monitorPath = tmp_path / "monitor.json"
     with pytest.raises(FileNotFoundError):
-        load_json()
+        load_json(monitorPath)
 
 
 def test_json_valid_file(tmp_path, monkeypatch):
-    filePath = tmp_path / "monitor.json"
-    monkeypatch.setattr(monitor, "filePath", filePath)
+    monitorPath = tmp_path / "monitor.json"
     sample = {
         "testing.txt": "abc1234",
         "nature.jpg": "6tr23"
     }
-    with open(filePath, "w") as file:
+    with open(monitorPath, "w") as file:
         sampled = json.dump(sample, file)
 
-    loaded_json = load_json()
+    loaded_json = load_json(monitorPath)
     assert loaded_json == sample
 
 
@@ -282,23 +274,22 @@ def test_check_invalid_extension_by_user(tmp_path, monkeypatch):
     assert "movie.mkv" in skipped_list
     assert "movie.mkv" not in new_hash
 
-def test_existing_baseline_overwrite(tmp_path, monkeypatch):
+def test_existing_baseline_overwrite(tmp_path):
     folder = tmp_path / "first"
     folder.mkdir()
-    file = folder / "monitor.json"
-    monkeypatch.setattr(monitor, "filePath", file)
+    files = folder / "monitor.json"
     sample = {
         "test.txt" : "abc123",
         "movie.mkv" : "rr3sc"
     }
-    with open(file, "w") as file:
+    with open(files, "w") as file:
         json.dump(sample, file)
     newSample = {
         "series.mp4" : "zzbcre3",
         "jump.jpg" : "tbe34"
     }
-    update_json(newSample, folder)
-    loadedJson = load_json()
+    update_json(newSample, folder, files) #Should have been files not file, that will cause TextIOWrapper
+    loadedJson = load_json(files)
     expectedHash = {
         "folder_path" : str(folder),
         "files" : newSample
@@ -325,16 +316,15 @@ def test_integeration(tmp_path, monkeypatch):
     file3 = folder / "image.jpg"
     file2.write_text("This is a testing file")
     file3.write_text("Nature Image")
-    monkeypatch.setattr(monitor, "filePath", file)
     monkeypatch.setattr("builtins.input", lambda _="": "n")
     assert not file.exists()
     new_hashes, skipped_list, excluded_extension = folderScan(folder)
-    update_json(new_hashes, folder)
+    update_json(new_hashes, folder, file)
     expected = {
         "folder_path" : str(folder),
         "files" : new_hashes
     }
-    assert expected == load_json() #load_json() reads the updated dictionary
+    assert expected == load_json(file) #load_json() reads the updated dictionary
 
 def test_existing_baseline_workflow(tmp_path, monkeypatch):
     folder = tmp_path / "first"
@@ -380,6 +370,76 @@ def test_invalid_key(tmp_path):
     with pytest.raises(SystemExit):
         valid_key = handler.generate_secret_keys(temp_dir)
 
+def test_consistency(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    folderPath = tmp_path / "tempBaseline"
+    folderPath.mkdir()
+    loadedKey = handler.generate_secret_keys(tmp_path)
+    sampleBaseline = {
+        "folder_path": str(folderPath),
+        "files" : {
+            "first.txt" : "abc1234",
+            "second.txt" : "xyz443"
+        }
+    }
+    first_baseline_key_check = handler.generate_hmac(sampleBaseline, loadedKey) #Calling same function twice doesnt changes the hash
+    second_baseline_key_check = handler.generate_hmac(sampleBaseline, loadedKey)
+
+    assert first_baseline_key_check == second_baseline_key_check
+
+def test_tamper_detection(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    loadedKey = handler.generate_secret_keys(tmp_path)
+    sampleBaseline = {
+        "folder_path" : str(folder),
+        "files" : {
+            "first.txt" : "abz992",
+            "third.txt" : "abc123"
+        }
+    }
+
+    sampleBaseline2 = {
+        "folder_path": str(folder),
+        "files": {
+            "first.exe": "abz966",
+            "third.txt": "abc123"
+        }
+    }
+    first_check = handler.generate_hmac(sampleBaseline, loadedKey)
+    second_check = handler.generate_hmac(sampleBaseline2, loadedKey)
+
+    assert first_check != second_check
+
+def test_hmac_verification_on_start(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    loadedKey = handler.generate_secret_keys(tmp_path)
+    sampleBaseline = {
+        "folder_path" : str(folder),
+        "files" : {
+            "first.txt" : "abz992",
+            "third.txt" : "abc123"
+        }
+    }
+def test_first_time_initialization(tmp_path): #Both json doesn't exists
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    newHashes = { #Update json already updates the hashes no need to create one or it will be a nested structure
+        "test.txt": "abc342",
+        "video.mp4": "vbe332"
+    }
+    temp_file = tmp_path / "keys"
+    temp_file.mkdir()
+    testingFunction = handler.verify_the_baseline(monitorPath=tmp_path/"monitor.json", baselinePath=tmp_path / "baseline_auth.json", new_hash=newHashes, tar_path=folder, key_dir=temp_file)
+    #We never use the original files and keys that;s why i created temp path for json and fake key for key files
+    assert testingFunction == True
+    assert (tmp_path / "monitor.json").exists()
+    assert (tmp_path / "baseline_auth.json").exists()
+    assert (temp_file / "secret.key").exists()
 
 
 

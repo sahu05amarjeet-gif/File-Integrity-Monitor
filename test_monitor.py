@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import os
 from json import JSONDecodeError
 
@@ -435,11 +436,209 @@ def test_first_time_initialization(tmp_path): #Both json doesn't exists
     temp_file = tmp_path / "keys"
     temp_file.mkdir()
     testingFunction = handler.verify_the_baseline(monitorPath=tmp_path/"monitor.json", baselinePath=tmp_path / "baseline_auth.json", new_hash=newHashes, tar_path=folder, key_dir=temp_file)
-    #We never use the original files and keys that;s why i created temp path for json and fake key for key files
+    #We never use the original files and keys that's why i created temp path for json and fake key for key files
+
+    #If some one modifies the "monitor.json" we should compare it
+    saved_secret_key = (temp_file / "secret.key").read_bytes() #secret.key where we saved it just read it
+    generated_hmac = handler.load_hmac(baselinePath=tmp_path / "baseline_auth.json") #load the prev generated hmac
+    saved_baseline = load_json(monitorPath=tmp_path/"monitor.json") #call the saved baseline of dict
+    generate_frsh_baseline = handler.generate_hmac(baseline=saved_baseline, secret_key=saved_secret_key) #generate the fresh baseline
     assert testingFunction == True
     assert (tmp_path / "monitor.json").exists()
     assert (tmp_path / "baseline_auth.json").exists()
     assert (temp_file / "secret.key").exists()
+    assert hmac.compare_digest(generated_hmac, generate_frsh_baseline)
+
+def test_existing_baseline_valid_authentication(tmp_path): #Second time file running
+    handler = SentinelHandler(tmp_path)
+    folder_contains_secret = tmp_path / "secret"
+    folder_contains_secret.mkdir()
+    folder = tmp_path / "first"
+    folder.mkdir()
+    newHashes = {  # Update json already updates the hashes no need to create one or it will be a nested structure
+        "test.txt": "abc342",
+        "video.mp4": "vbe332"
+    }
+    test_the_function = handler.verify_the_baseline(monitorPath=tmp_path/"monitor.json", baselinePath=tmp_path/"baseline_auth.json", new_hash=newHashes, tar_path=folder, key_dir=folder_contains_secret)
+    saved_secret_key = (folder_contains_secret / "secret.key").read_bytes()
+    existing_json_first = tmp_path / "monitor.json"
+    existing_json_second = tmp_path / "baseline_auth.json"
+    load_previous_hmac = handler.load_hmac(baselinePath=tmp_path / "baseline_auth.json")
+    load_existing_baseline = load_json(monitorPath=tmp_path/"monitor.json")
+    generate_fresh_hmac = handler.generate_hmac(baseline=load_existing_baseline, secret_key=saved_secret_key)
+    assert existing_json_first.exists()
+    assert existing_json_second.exists()
+    assert (folder_contains_secret / "secret.key").exists()
+    assert hmac.compare_digest(load_previous_hmac, generate_fresh_hmac)
+    assert test_the_function
+
+def test_baseline_tampering_detection(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    key_folder = tmp_path / "secret"
+    key_folder.mkdir()
+    folder = tmp_path / "first"
+    folder.mkdir()
+    existing_json_first = tmp_path / "monitor.json" #This only creates path label in the memory it does not
+    existing_json_second = tmp_path / "baseline_auth.json"
+    newHashes = {
+        "test.txt" : "abc123",
+        "video.mpv": "abd334"
+    }
+    handler.verify_the_baseline(
+        monitorPath=existing_json_first,
+        baselinePath=existing_json_second,
+        new_hash=newHashes,
+        tar_path=folder,
+        key_dir=key_folder
+    )
+    data = load_json(existing_json_first)
+    data["files"]["test.txt"] = str("1234567dfgnmpoigfds456789ijnb") #Modifying the hash value inside the monitor.json
+    with open(existing_json_first, "w") as file:
+        json.dump(data, file, indent=4)
+    test_the_function = handler.verify_the_baseline(monitorPath= existing_json_first, baselinePath= existing_json_second, new_hash=newHashes, tar_path=folder, key_dir=key_folder)
+    returnedBaseline = load_json(existing_json_first) #Updated modified baseline
+    previousHmac = handler.load_hmac(baselinePath=existing_json_second)
+    key_file = (key_folder / "secret.key").read_bytes()
+    generate_fresh_hmac = handler.generate_hmac(baseline= returnedBaseline, secret_key= key_file)
+    assert test_the_function is False
+    assert not hmac.compare_digest(previousHmac, generate_fresh_hmac)
+
+def test_missing_authentication_file(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    key_folder = tmp_path / "secret"
+    key_folder.mkdir()
+    first_json_file = tmp_path / "monitor.json"
+    second_json_file = tmp_path / "baseline_auth.json"
+    newHashes = {
+        "test.txt": "abc123",
+        "video.mpv": "abd334"
+    }
+    handler.verify_the_baseline(monitorPath=first_json_file, baselinePath= second_json_file, new_hash=newHashes, tar_path=folder, key_dir= key_folder)
+    #Why called first? We're initializing the both json files inside the disk firs to prevent FileNotFoundError
+    second_json_file.unlink(missing_ok=True) #Removes the file from the disk and returns True if the file is empty
+    test_the_function = handler.verify_the_baseline(first_json_file, second_json_file, newHashes, folder, key_folder)
+    assert test_the_function is False
+    assert (key_folder / "secret.key").exists()
+    assert (tmp_path / "monitor.json").exists()
+    assert not (tmp_path / "baseline_auth.json").exists()
+
+def test_missing_monitor_json_file(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    security_key = tmp_path / "secret"
+    security_key.mkdir()
+    first_json_file = tmp_path / "monitor.json"
+    second_json_file = tmp_path / "baseline_auth.json"
+    newHashes = {
+        "test.txt" : "abc123",
+        "video.mpv" : "xyz443"
+    }
+    handler.verify_the_baseline(monitorPath=first_json_file, baselinePath=second_json_file, new_hash=newHashes, tar_path=folder, key_dir=security_key)
+    first_json_file.unlink(missing_ok=True)
+    test_the_function = handler.verify_the_baseline(monitorPath=first_json_file, baselinePath=second_json_file, new_hash=newHashes, tar_path=folder, key_dir=security_key)
+    assert test_the_function is False
+    assert not (tmp_path / "monitor.json").exists()
+    assert (security_key / "secret.key").exists()
+    assert (tmp_path / "baseline_auth.json").exists()
+
+def test_missing_key(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    security_key = tmp_path / "secret"
+    security_key.mkdir()
+    first_json_file = tmp_path / "monitor.json" #stays intacted
+    second_json_file = tmp_path / "baseline_auth.json" #Stays intacted
+    newHashes = {
+        "test.txt": "abc123",
+        "video.mpv": "xyz443"
+    }
+    key_file = security_key / "secret.key" #Secret key exists for the first time init
+    handler.verify_the_baseline(monitorPath=first_json_file, baselinePath=second_json_file, new_hash=newHashes, tar_path=folder, key_dir=security_key)
+    key_file.unlink(missing_ok=True) #Later deleted
+    test_the_function = handler.verify_the_baseline(monitorPath=first_json_file, baselinePath=second_json_file, new_hash=newHashes, tar_path=folder, key_dir=security_key)
+    assert test_the_function is False
+    assert not (security_key / "secret.key").exists()
+    assert (tmp_path / "monitor.json").exists()
+    assert (tmp_path / "baseline_auth.json").exists()
+
+def test_corrupted_json_file(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    security_key = tmp_path / "secret"
+    security_key.mkdir()
+    first_json_file = tmp_path / "monitor.json"
+    second_json_file = tmp_path / "baseline_auth.json"
+    newHashes = {
+        "test.txt": "abc123",
+        "video.mpv": "xyz443"
+    }
+    handler.verify_the_baseline(monitorPath = first_json_file, baselinePath= second_json_file, new_hash=newHashes, tar_path=folder, key_dir=security_key)
+    first_json_file.write_text("") #Empty file raise error
+    test_the_function = handler.verify_the_baseline(monitorPath = first_json_file, baselinePath= second_json_file, new_hash=newHashes, tar_path=folder, key_dir=security_key)
+    assert test_the_function is False
+
+def test_corrupted_authentication(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    security_key = tmp_path / "secret"
+    security_key.mkdir()
+    first_json_file = tmp_path / "monitor.json"
+    second_json_file = tmp_path / "baseline_auth.json"
+    newHashes = {
+        "test.txt": "abc123",
+        "video.mpv": "xyz443"
+    }
+    handler.verify_the_baseline(monitorPath = first_json_file, baselinePath= second_json_file, new_hash=newHashes, tar_path=folder, key_dir=security_key)
+    second_json_file.write_text("") #corrupted the baseline authentication file
+    test_the_function = handler.verify_the_baseline(monitorPath = first_json_file, baselinePath= second_json_file, new_hash=newHashes, tar_path=folder, key_dir=security_key)
+    assert test_the_function is False
+
+def test_invalid_hmac_value(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    security_key = tmp_path / "secret"
+    security_key.mkdir()
+    first_json_file = tmp_path / "monitor.json"
+    second_json_file = tmp_path / "baseline_auth.json" #This one saves the hmac value, change it
+    newHashes = {
+        "test.txt": "abc123",
+        "video.mpv": "xyz443"
+    }
+    handler.verify_the_baseline(monitorPath=first_json_file, baselinePath=second_json_file, new_hash=newHashes,tar_path=folder, key_dir=security_key)
+    # data["hmac"] = "123456yhjkoiujhgfdsw3456789" #But this returns a string
+    with open(second_json_file, "w") as file:
+        json.dump({"hmac" : "123456yhjkoiujhgfdsw3456789"}, file, indent=4)
+    test_the_function = handler.verify_the_baseline(monitorPath=first_json_file, baselinePath=second_json_file, new_hash=newHashes,tar_path=folder, key_dir=security_key)
+    assert test_the_function is False
+
+def test_wrong_secret_key_detection(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    security_key = tmp_path / "secret"
+    security_key.mkdir()
+    first_json_file = tmp_path / "monitor.json"  # stays intacted
+    second_json_file = tmp_path / "baseline_auth.json"  # Stays intacted
+    newHashes = {
+        "test.txt": "abc123",
+        "video.mpv": "xyz443"
+    }
+    handler.verify_the_baseline(monitorPath=first_json_file, baselinePath=second_json_file, new_hash=newHashes, tar_path=folder, key_dir=security_key)
+    key_file = (security_key / "secret.key").read_bytes()  # Secret key exists for the first time init
+    invalid_key = security_key / "secret.key"
+    invalid_key.write_bytes(os.urandom(32))
+    replacement_key = (security_key / "secret.key").read_bytes()
+    test_function = handler.verify_the_baseline(monitorPath=first_json_file, baselinePath=second_json_file, new_hash=newHashes, tar_path=folder, key_dir=security_key)
+    assert replacement_key != key_file #returns bytes
+    assert test_function is False
+    assert len(replacement_key) == len(key_file)
 
 
 

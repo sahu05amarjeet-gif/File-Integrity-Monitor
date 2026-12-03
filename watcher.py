@@ -8,7 +8,7 @@ import os
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
 from threading import Timer, Lock
-from monitor import calculate_hash, folderScan, load_json, update_json
+from monitor import calculate_hash, folderScan, load_json, update_json, comparison
 from pathlib import Path
 import hmac
 
@@ -81,7 +81,7 @@ class SentinelHandler(FileSystemEventHandler):
             load_saved_hmac_file = json.load(file)["hmac"] #retrieve the "hmac" value from the file which is the key
         return load_saved_hmac_file
 
-    def verify_the_baseline(self, monitorPath,  baselinePath, new_hash, tar_path, key_dir = None):
+    def verify_the_baseline(self, monitorPath,  baselinePath,  tar_path, new_hash=None, key_dir = None):
         try:
             if monitorPath is None:
                 monitorPath = "monitor.json"
@@ -119,6 +119,9 @@ class SentinelHandler(FileSystemEventHandler):
                 return False
 
             else: #If both of the .json doesn't exists then create them.
+                if new_hash is None:
+                    print("SCAN IS REQUIRED")
+                    return None
                 received_new_hash_from_initial_scan = new_hash #Get he hashes created on the initial scan by folderScan()
                 update_json(received_new_hash_from_initial_scan, tar_path, monitorPath) #Pass in the hash and monitor.json path to create the .json if not exists
                 # Target_path is the path entered by user we have to pass that value
@@ -233,20 +236,39 @@ class SentinelHandler(FileSystemEventHandler):
 # print(handler.timers[path] is new_timer)
 
 if __name__ == '__main__':
-
     target_path = input("Enter the path: ").strip()  # Takes the user input
     observer = Observer()  # Observer object which starts file observing
     # .update() updates the dictionary... syntax -> destination.update(start)
-    handler = SentinelHandler()  # Handles the changes made on OS which was detected by observer
+    handler = SentinelHandler(target_path=target_path)  # Handles the changes made on OS which was detected by observer
 
-    new_hashes, skipped_list, excluded_extension = folderScan(target_path)
-    handler.current_hashes.update(new_hashes)  # This populates the initial empty current_hashes with the intial scan results
-    print(handler.current_hashes)
-    loadedJson = load_json()
-    key_file = handler.generate_secret_keys()
-    handler.generate_hmac(loadedJson, key_file)
-    handler.excluded_extension.extend(excluded_extension)  # Appends the excluded extensions to the class, but we used
-    # extension instead of append so that we can add each of it's element of an existing list
+    # Initially called verifying the baseline which checks if any modification occured in the baseline, if they don't exists It creates them and proceeds.
+    # If the baseline was not found it scans the folder initially then again passes the baseline with new hashes generated
+    verifying_baseline = handler.verify_the_baseline(monitorPath="monitor.json", baselinePath="baseline_auth.json", tar_path=target_path, new_hash=None)
+    if verifying_baseline is None:
+        new_hashes, skipped_list, excluded_extension = folderScan(target_path)
+        handler.current_hashes.update(new_hashes)  # This populates the initial empty current_hashes with the intial scan results
+        first_time_initialization = handler.verify_the_baseline(monitorPath="monitor.json", baselinePath="baseline_auth.json", tar_path=target_path, new_hash=None)
+        handler.excluded_extension.extend(excluded_extension)  # Appends the excluded extensions to the class, but we used
+        # extension instead of append so that we can add each of it's element of an existing list
+        if first_time_initialization is not True:
+            print("Initialization Failed")
+            sys.exit()
+        else:
+            pass
+
+    #If the baseline returns True, scan the folder, populate the existing dict which is live calculating hashes,and updates it
+    #load the previous baseline's hash and then pass them for comparison
+    elif verifying_baseline is True:
+        new_hashes, skipped_list, excluded_extension = folderScan(target_path)
+        handler.current_hashes.update(new_hashes)
+        handler.excluded_extension.extend(excluded_extension)
+        extracted_key = load_json(monitorPath="monitor.json")["files"]
+        comparison(new_hashes, skipped_list, extracted_key)
+
+    #If the returned values is False, i.e the File was changed and should be immediately prevent further scanning
+    elif verifying_baseline is False:
+        print("ALERT: Authentication Failed")
+        sys.exit()
     observer.schedule(handler, path=target_path, recursive=True)  # Schedule the handling on the path with recursive file monitoring
     observer.start()  # Starts the observing in the background but returns immediately
     try:

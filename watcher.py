@@ -22,6 +22,7 @@ class SentinelHandler(FileSystemEventHandler):
         self.folder_path = Path(target_path).resolve()  # Converted the absolute path to the relative path, to match the folderScan() format
         self.current_hashes = {}
         self.excluded_extension = []
+        self.target_path = target_path
 
     def isExcluded(self, path):
         if Path(path).suffix.lower() in self.excluded_extension:
@@ -235,19 +236,21 @@ class SentinelHandler(FileSystemEventHandler):
 #
 # print(handler.timers[path] is new_timer)
 
-if __name__ == '__main__':
-    target_path = input("Enter the path: ").strip()  # Takes the user input
+def run_monitor(target_path):
     observer = Observer()  # Observer object which starts file observing
     # .update() updates the dictionary... syntax -> destination.update(start)
     handler = SentinelHandler(target_path=target_path)  # Handles the changes made on OS which was detected by observer
 
     # Initially called verifying the baseline which checks if any modification occured in the baseline, if they don't exists It creates them and proceeds.
     # If the baseline was not found it scans the folder initially then again passes the baseline with new hashes generated
-    verifying_baseline = handler.verify_the_baseline(monitorPath="monitor.json", baselinePath="baseline_auth.json", tar_path=target_path, new_hash=None)
+    verifying_baseline = handler.verify_the_baseline(monitorPath="monitor.json", baselinePath="baseline_auth.json",
+                                                     tar_path=target_path, new_hash=None)
     if verifying_baseline is None:
         new_hashes, skipped_list, excluded_extension = folderScan(target_path)
         handler.current_hashes.update(new_hashes)  # This populates the initial empty current_hashes with the intial scan results
-        first_time_initialization = handler.verify_the_baseline(monitorPath="monitor.json", baselinePath="baseline_auth.json", tar_path=target_path, new_hash=None)
+        first_time_initialization = handler.verify_the_baseline(monitorPath="monitor.json",
+                                                                baselinePath="baseline_auth.json", tar_path=target_path,
+                                                                new_hash=new_hashes) #passing the new hash to the init baseline, now it runs properly
         handler.excluded_extension.extend(excluded_extension)  # Appends the excluded extensions to the class, but we used
         # extension instead of append so that we can add each of it's element of an existing list
         if first_time_initialization is not True:
@@ -256,8 +259,8 @@ if __name__ == '__main__':
         else:
             pass
 
-    #If the baseline returns True, scan the folder, populate the existing dict which is live calculating hashes,and updates it
-    #load the previous baseline's hash and then pass them for comparison
+    # If the baseline returns True, scan the folder, populate the existing dict which is live calculating hashes,and updates it
+    # load the previous baseline's hash and then pass them for comparison
     elif verifying_baseline is True:
         new_hashes, skipped_list, excluded_extension = folderScan(target_path)
         handler.current_hashes.update(new_hashes)
@@ -265,11 +268,11 @@ if __name__ == '__main__':
         extracted_key = load_json(monitorPath="monitor.json")["files"]
         comparison(new_hashes, skipped_list, extracted_key)
 
-    #If the returned values is False, i.e the File was changed and should be immediately prevent further scanning
+    # If the returned values is False, i.e the File was changed and should be immediately prevent further scanning
     elif verifying_baseline is False:
         print("ALERT: Authentication Failed")
         sys.exit()
-    observer.schedule(handler, path=target_path, recursive=True)  # Schedule the handling on the path with recursive file monitoring
+    observer.schedule(handler, path=target_path,recursive=True)  # Schedule the handling on the path with recursive file monitoring
     observer.start()  # Starts the observing in the background but returns immediately
     try:
         while True:  # used to prevent immediate return condition and keep the thread alive without hitting 100% CPU
@@ -279,3 +282,7 @@ if __name__ == '__main__':
         observer.stop()  # Stops the background process once we do CTRL+C
 
     observer.join()  # Waits for background process to stop then cleanly exists the thread
+
+if __name__ == '__main__':
+    target_path = input("Enter the path: ").strip()  # Takes the user input
+    run_monitor(target_path=target_path)

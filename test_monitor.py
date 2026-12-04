@@ -1,15 +1,18 @@
 import hashlib
 import hmac
 import os
-from json import JSONDecodeError
+import time
 
 import pytest
+from _pytest import monkeypatch
 
 import monitor
 # from unittest import result
 import json
 from monitor import calculate_hash, validDateFolder, comparison, countUnchangedFiles, folderScan, update_json, load_json
-from watcher import SentinelHandler
+from watcher import SentinelHandler, run_monitor
+import watcher
+from unittest.mock import MagicMock
 
 def test_calculate_hash(tmp_path):
     file_path = tmp_path / "test.txt"
@@ -640,6 +643,115 @@ def test_wrong_secret_key_detection(tmp_path):
     assert test_function is False
     assert len(replacement_key) == len(key_file)
 
+def test_startup_workflow_false(tmp_path, monkeypatch, capsys):
+    mock_observer_cls = MagicMock() #Calls the mock observer instead of real one
+    #Magic mock automatically creates mock instance when called
+    monkeypatch.setattr(watcher.SentinelHandler, "verify_the_baseline", lambda *args, **kwargs: False) #Passing the class caused the lamda positional args as it considers self. too
+    monkeypatch.setattr(watcher, "Observer", mock_observer_cls)
+    returned_value = mock_observer_cls.return_value
+    with pytest.raises(SystemExit):
+        run_monitor(target_path=tmp_path)
+    captured = capsys.readouterr() #Mistake: I was calling the capsys before calling the method, Used to capture and inspect text in your code
+    returned_value.start.assert_not_called() #Checks whether .start() was ever called on the mock observer
+    mock_observer_cls.assert_called_once()
+    assert "ALERT: Authentication Failed" in captured.out
+
+def test_successful_auth_workflow_true(tmp_path, monkeypatch):
+    mock_observer_cls = MagicMock()
+    tar_dir = tmp_path / "first"
+    tar_dir.mkdir()
+    file = tar_dir / "first.txt"
+    file.write_text("Hello World")
+    monkeypatch.setattr(watcher.SentinelHandler, "verify_the_baseline", lambda *args, **kwargs: True)
+    monkeypatch.setattr(watcher, "Observer", lambda: mock_observer_cls) #Replaces the Observer in watcher in my 'monitor.py' to MagicMock
+    monkeypatch.setattr("builtins.input", lambda _: "n")
+    monkeypatch.setattr(time, "sleep", MagicMock(side_effect=KeyboardInterrupt))
+    # Creating a mock
+    fake_mock_result = ( #Returns tuple whenever the mock is called
+        {"first.txt" : "abc1234"},
+        [],
+        []
+    )
+    mock_scan = MagicMock(return_value = fake_mock_result)
+    monkeypatch.setattr(watcher, "folderScan", mock_scan)
+
+    fake_mock_json_load = {
+        "folder_path" : str(tar_dir),
+        "files" : {
+            "test.txt" : "abc1234"
+        }
+    }
+    mock_json_load = MagicMock(return_value=fake_mock_json_load) #Returns dict whenever the mock is called
+    monkeypatch.setattr(watcher, "load_json", mock_json_load) #watcher.load_json is patched because that's where run_monitor() looks up the function.
+    #run_monitor() will extract "files" dictionary from your fake baseline
+
+    comparison_mock = MagicMock() #Check whether the function was called
+    monkeypatch.setattr(watcher, "comparison", comparison_mock)
+
+    watcher.run_monitor(str(tar_dir))
+    actual_handler = mock_observer_cls.schedule.call_args.args[0] #This calls the args position which was assigned in the schedule
+    mock_observer_cls.schedule.assert_called_once_with(actual_handler, path=str(tar_dir), recursive=True) #Schedule the observer
+    assert isinstance(actual_handler, SentinelHandler)
+    assert actual_handler.target_path == str(tar_dir) #Remember : The path should always be in string
+    mock_json_load.assert_called_once_with(monitorPath="monitor.json")
+    comparison_mock.assert_called_once_with({"first.txt" : "abc1234"},
+                                             [],
+                                            {"test.txt" : "abc1234"})
+    mock_observer_cls.start.assert_called_once() #Starts the observer
+    mock_observer_cls.stop.assert_called_once()
+    mock_observer_cls.join.assert_called_once()
+    mock_scan.assert_called_once_with(str(tar_dir))
+
+def testing_none_condition(tmp_path, monkeypatch):
+    mock_observer_cls = MagicMock() #initializing the magic mock
+    folder = tmp_path / "first"
+    folder.mkdir()
+    file = folder / "test.txt"
+    file.write_text("Hello World")
+#     Forcing my function to return None
+    """This verifies that the "verify_the_baseline" exists in 
+    watcher.SentinelHandler, temp swaps out for the lambda 
+    created across the test and then automatically restores itself after the test ends"""
+
+    #Returns different value on each successive calls
+    mock_func = MagicMock(side_effect=[None, True]) #Either None or True
+    monkeypatch.setattr(watcher.SentinelHandler, "verify_the_baseline", mock_func) #Calls the function 2 times
+    monkeypatch.setattr(watcher, "Observer", lambda: mock_observer_cls) #Replaces 'Observer' with MagicMock
+#     Mock the folder scan
+    mock_folder_scan = (
+        {"first.txt" : "abcd1234"},
+        [],
+        []
+    )
+    mock_scan = MagicMock(return_value= mock_folder_scan)
+    monkeypatch.setattr(watcher, "folderScan", mock_scan)
+
+    #Call the function
+    watcher.run_monitor(str(folder))
+
+    #List of scan to assert the working
+    first_scan = mock_func.call_args_list[0]
+    second_scan = mock_func.call_args_list[1]
+
+    #We want the actual instance passed to the observer, go to the Observer class it's observing get the first arg from schedule()
+    #Populate the current hashes
+
+    #Pulling out the instance from the class SentinelHandler
+    actual_handler = mock_observer_cls.schedule.call_args.args[0]
+    #Starts the observer
+    mock_observer_cls.schedule.assert_called_once_with(actual_handler, path=str(folder), recursive=True)
+
+    assert isinstance(actual_handler, SentinelHandler)
+
+    #Cross verifying if the list contains None first followed by True
+    assert first_scan.kwargs["new_hash"] is None #Checking if the first run return None
+    assert second_scan.kwargs["new_hash"] == {"first.txt" : "abcd1234"} #Second run contains new hash
+    assert mock_func.call_count == 2 #Cross checking the count
+    assert actual_handler.current_hashes == {"first.txt" : "abcd1234"} #Does our current hashes contains this as in their dict
+    mock_scan.assert_called_once_with(str(folder)) #folderScan() called exactly once
+    mock_observer_cls.start.assert_called_once() #whether observer starts
+    mock_observer_cls.stop.assert_called_once() #whether observer sops
+    mock_observer_cls.join.assert_called_once() #Whether observer joins
 
 
 

@@ -122,6 +122,8 @@ class SentinelHandler(FileSystemEventHandler):
             else: #If both of the .json doesn't exists then create them.
                 if new_hash is None:
                     print("SCAN IS REQUIRED")
+                    time.sleep(2)
+                    print("....")
                     return None
                 received_new_hash_from_initial_scan = new_hash #Get he hashes created on the initial scan by folderScan()
                 update_json(received_new_hash_from_initial_scan, tar_path, monitorPath) #Pass in the hash and monitor.json path to create the .json if not exists
@@ -195,8 +197,8 @@ class SentinelHandler(FileSystemEventHandler):
             if path in self.timers:  # If the path is in the dictionary that means it has been modified so reset the counter
                 self.timers[path].cancel()  # Cancelling the prev timer and creating a new countdown
 
-            freshTimer = Timer(1.0,
-                               lambda: self.calculate_after_delay(path, freshTimer))  # Creating the count again from 0
+            freshTimer = Timer(1.0,lambda: self.calculate_after_delay(path, freshTimer))  # Creating the count again from 0
+            #Calling lambda without parentheses will not call it immediately, but doing so with parentheses will do so
             # () immediately calls the function
             # the comma after target_path. That's what makes it a single-element tuple.
 
@@ -207,22 +209,20 @@ class SentinelHandler(FileSystemEventHandler):
 
     def calculate_after_delay(self, path, timer):
         with self.lock:
-            if self.timers.get(
-                    path) is not timer:  # IF my current path timer and previous old timer doesn't match return it
+            if self.timers.get(path) is not timer:  # IF my current path timer and previous old timer doesn't match return it
                 return
             self.timers.pop(path, None)  # Removes the entry which has been exceeded the 1.0 seconds
         try:
-            folder_to_rel = Path(path).relative_to(
-                self.folder_path)  # Converts the absolute file path relative to folder path
+            folder_to_rel = Path(path).relative_to(self.folder_path)  # Converts the absolute file path relative to folder path
             # Converts the absolute path to the Path object
             calculated_hash = calculate_hash(path)  # Calculates the hash value of the file path
             self.current_hashes[str(folder_to_rel)] = calculated_hash
             # We made sure that every relative file can be added to the dictionary and it's hash value with
             # relative file as a key.
             print(f"File ready to hash: {path}\n Hash: {calculated_hash}")
+
         except FileNotFoundError:
             print(f"File not found : {path}")
-
 
 # handler = SentinelHandler()
 # path = "/home/amar/Documents"

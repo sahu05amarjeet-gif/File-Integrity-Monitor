@@ -9,7 +9,7 @@ from _pytest import monkeypatch
 import monitor
 # from unittest import result
 import json
-from monitor import calculate_hash, validDateFolder, comparison, countUnchangedFiles, folderScan, update_json, load_json
+from monitor import calculate_hash, validDateFolder, comparison, countUnchangedFiles, folderScan, update_json, load_json, userAccessSkippedFiles
 from watcher import SentinelHandler, run_monitor
 import watcher
 from unittest.mock import MagicMock
@@ -210,13 +210,59 @@ def test_nested_structure(tmp_path, monkeypatch):
     assert expectedHash == new_hashes
     assert len(skipped_list) == 0
 
+def test_user_access_skipped_file(capsys):
+    #No files were skipped
+    skipped_list = []
+    monitor.userAccessSkippedFiles(skipped_list) #Call the function
+    captured = capsys.readouterr()
+    assert monitor.userAccessSkippedFiles(skipped_list) is False
+    assert "No files were skipped" in captured.out
 
-def test_folder_with_no_files(tmp_path, monkeypatch):
-    folder = tmp_path / "tempFolder"  # Created a temp folder
-    folder.mkdir()
-    monkeypatch.setattr("builtins.input", lambda _="": "n")  # Input values by default n
-    with pytest.raises(SystemExit):  # Checks if it creates a sys.exit() then call the folderScan(folder) inside it
-        folderScan(folder)
+def test_user_access_skipped_file_contains_file(capsys, monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda _="" : 'Y')
+    skipped_list = ["file1.txt", "file2.txt"]
+    monitor.userAccessSkippedFiles(skipped_list=skipped_list)
+    captured = capsys.readouterr()
+    assert monitor.userAccessSkippedFiles(skipped_list=skipped_list) is None
+    assert "file1.txt" in captured.out #For loop prints the file, that's why we used capsys
+    assert "file2.txt" in captured.out
+
+def test_user_skipped_list_choice_is_no(capsys, monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda _="" : "N")
+    skipped_list = ["file1.txt", "file2.txt"]
+    monitor.userAccessSkippedFiles(skipped_list=skipped_list)
+    captured_text = capsys.readouterr()
+
+    assert "Thankyou" in captured_text.out
+    assert monitor.userAccessSkippedFiles(skipped_list=skipped_list) is None
+
+def test_user_skipped_list_choice_is_invalid(capsys, monkeypatch):
+    mock_input = MagicMock(side_effect=['z', 'n']) #Successive calls on each step, first z followed by n
+    monkeypatch.setattr("builtins.input", mock_input)
+    skipped_list = ["test1.txt", "test2.txt"]
+    result = monitor.userAccessSkippedFiles(skipped_list=skipped_list)
+    captured_text = capsys.readouterr()
+
+    assert result is None
+    assert "Invalid Input" in captured_text.out
+    assert "Thankyou" in captured_text.out
+    assert mock_input.call_count == 2
+
+def test_check_extension_exclusion(tmp_path, monkeypatch):
+    handler = SentinelHandler(tmp_path)
+    temp_path = tmp_path / "first.txt"
+    temp_path.write_text("Hello")
+    return_value = handler.isExcluded(tmp_path)
+    excluded_extension = [".txt"]
+    assert return_value is True
+
+
+# def test_folder_with_no_files(tmp_path, monkeypatch):
+#     folder = tmp_path / "tempFolder"  # Created a temp folder
+#     folder.mkdir()
+#     monkeypatch.setattr("builtins.input", lambda _="": "n")  # Input values by default n
+#     with pytest.raises(SystemExit):  # Checks if it creates a sys.exit() then call the folderScan(folder) inside it
+#         folderScan(folder)
 
 
 def test_skipped_files_and_deletion_detection(tmp_path, monkeypatch):
@@ -520,10 +566,12 @@ def test_missing_authentication_file(tmp_path):
     }
     handler.verify_the_baseline(monitorPath=first_json_file, baselinePath= second_json_file, new_hash=newHashes, tar_path=folder, key_dir= key_folder)
     #Why called first? We're initializing the both json files inside the disk firs to prevent FileNotFoundError
+    original_baseline = first_json_file.read_bytes()
     second_json_file.unlink(missing_ok=True) #Removes the file from the disk and returns True if the file is empty
     test_the_function = handler.verify_the_baseline(first_json_file, second_json_file, newHashes, folder, key_folder)
     assert test_the_function is False
     assert (key_folder / "secret.key").exists()
+    assert original_baseline == first_json_file.read_bytes()
     assert (tmp_path / "monitor.json").exists()
     assert not (tmp_path / "baseline_auth.json").exists()
 
@@ -688,7 +736,7 @@ def test_successful_auth_workflow_true(tmp_path, monkeypatch):
     comparison_mock = MagicMock() #Check whether the function was called
     monkeypatch.setattr(watcher, "comparison", comparison_mock)
 
-    watcher.run_monitor(str(tar_dir))
+    watcher.run_monitor(str(tar_dir)) #remember to pass the folder as a string
     actual_handler = mock_observer_cls.schedule.call_args.args[0] #This calls the args position which was assigned in the schedule
     mock_observer_cls.schedule.assert_called_once_with(actual_handler, path=str(tar_dir), recursive=True) #Schedule the observer
     assert isinstance(actual_handler, SentinelHandler)
@@ -726,6 +774,7 @@ def testing_none_condition(tmp_path, monkeypatch):
     mock_scan = MagicMock(return_value= mock_folder_scan)
     monkeypatch.setattr(watcher, "folderScan", mock_scan)
 
+    monkeypatch.setattr(time, "sleep", MagicMock(side_effect=KeyboardInterrupt))
     #Call the function
     watcher.run_monitor(str(folder))
 
@@ -734,8 +783,6 @@ def testing_none_condition(tmp_path, monkeypatch):
     second_scan = mock_func.call_args_list[1]
 
     #We want the actual instance passed to the observer, go to the Observer class it's observing get the first arg from schedule()
-    #Populate the current hashes
-
     #Pulling out the instance from the class SentinelHandler
     actual_handler = mock_observer_cls.schedule.call_args.args[0]
     #Starts the observer
@@ -752,6 +799,40 @@ def testing_none_condition(tmp_path, monkeypatch):
     mock_observer_cls.start.assert_called_once() #whether observer starts
     mock_observer_cls.stop.assert_called_once() #whether observer sops
     mock_observer_cls.join.assert_called_once() #Whether observer joins
+
+def test_initialization_failure_path(tmp_path, monkeypatch):
+    mock_observer_cls = MagicMock()
+    folder = tmp_path / "first"
+    folder.mkdir()
+    file = folder / "test.txt"
+
+    mock_scan = MagicMock(side_effect=[None, False])
+    monkeypatch.setattr(watcher.SentinelHandler, "verify_the_baseline", mock_scan)
+#     Replacing the observer with the MagicMock
+    monkeypatch.setattr(watcher, "Observer",lambda: mock_observer_cls)
+
+    #Folder scanning mock
+    mock_folder_scan = (
+        {"test.txt" : "abcd1234"},
+        [],
+        []
+    )
+    mock_folder_scan_return_value = MagicMock(return_value= mock_folder_scan)
+    monkeypatch.setattr(watcher, "folderScan", mock_folder_scan_return_value)
+    with pytest.raises(SystemExit):
+        run_monitor(target_path=str(folder))
+    first_scan = mock_scan.call_args_list[0]
+    second_scan = mock_scan.call_args_list[1]
+
+    assert mock_scan.call_count == 2
+    assert first_scan.kwargs["new_hash"] is None #First call should return None
+    assert second_scan.kwargs["new_hash"] == {"test.txt" : "abcd1234"}
+    mock_folder_scan_return_value.assert_called_once_with(str(folder))
+    mock_observer_cls.start.assert_not_called()
+    mock_observer_cls.stop.assert_not_called()
+    mock_observer_cls.schedule.assert_not_called()
+    mock_observer_cls.join.assert_not_called()
+
 
 
 

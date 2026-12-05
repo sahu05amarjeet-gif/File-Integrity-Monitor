@@ -160,23 +160,26 @@ def validDateFolder(file_path):
     return isFound
 
 
-def userAccessSkippedFiles():
+def userAccessSkippedFiles(skipped_list):
     isFileSkipped = True
 
     while isFileSkipped:
         if not skipped_list:
             print("No files were skipped")
-            break
-        userChoice = input("Do you wish to see the skipped files? (Y/N): ").lower()
-        if userChoice == "y":
-            for files in skipped_list:
-                print(f"{files}")
-            isFileSkipped = False
-        elif userChoice == "n":
-            print("Thankyou")
-            isFileSkipped = False
+            return False
         else:
-            print("Invalid Input")
+            userChoice = input("Do you wish to see the skipped files? (Y/N): ").lower().strip()
+            if userChoice == "y":
+                for files in skipped_list:
+                    print(f"{files}")
+                isFileSkipped = False
+            elif userChoice == "n":
+                print("Thankyou")
+                isFileSkipped = False
+            else:
+                print("Invalid Input")
+
+    return None
 
 
 def comparison(current_scan, skipped_scan, previous_scan):  # requires parameters because the func doesn't know what we are iterating over
@@ -249,7 +252,7 @@ if __name__ == '__main__':
 
             update_json(new_hashes, userEnterFolderPath)
 
-            userAccessSkippedFiles()
+            userAccessSkippedFiles(skipped_list)
 
         else:
             result = folderScan(userEnterFolderPath)

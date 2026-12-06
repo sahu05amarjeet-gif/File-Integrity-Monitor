@@ -15,14 +15,14 @@ import hmac
 
 
 class SentinelHandler(FileSystemEventHandler):
-    def __init__(self, target_path):
+    def __init__(self, targeted_path):
         super().__init__()
         self.timers = {}
         self.lock = Lock()
-        self.folder_path = Path(target_path).resolve()  # Converted the absolute path to the relative path, to match the folderScan() format
+        self.folder_path = Path(targeted_path).resolve()  # Converted the absolute path to the relative path, to match the folderScan() format
         self.current_hashes = {}
         self.excluded_extension = []
-        self.target_path = target_path
+        self.targeted_path = targeted_path
 
     def isExcluded(self, path):
         if Path(path).suffix.lower() in self.excluded_extension:
@@ -83,6 +83,7 @@ class SentinelHandler(FileSystemEventHandler):
         return load_saved_hmac_file
 
     def verify_the_baseline(self, monitorPath,  baselinePath,  tar_path, new_hash=None, key_dir = None):
+        start = time.perf_counter()
         try:
             if monitorPath is None:
                 monitorPath = "monitor.json"
@@ -125,24 +126,24 @@ class SentinelHandler(FileSystemEventHandler):
                     time.sleep(2)
                     print("....")
                     return None
+                start = time.perf_counter()
                 received_new_hash_from_initial_scan = new_hash #Get he hashes created on the initial scan by folderScan()
                 update_json(received_new_hash_from_initial_scan, tar_path, monitorPath) #Pass in the hash and monitor.json path to create the .json if not exists
-                # Target_path is the path entered by user we have to pass that value
+                # targeted_path is the path entered by user we have to pass that value
                 retrieve_existing_secret_key = self.generate_secret_keys(key_dir)#load the existing secret key
-                if len(retrieve_existing_secret_key) != 32: #Check if the retrived key has the exact length of 32 not less than that.
+                if len(retrieve_existing_secret_key) != 32: #Check if the retrieved key has the exact length of 32 not less than that.
                     print("Invalid 'Key' length")
                     return False
                 newly_generated_baseline = load_json(monitorPath)
                 self.save_hmac(newly_generated_baseline, retrieve_existing_secret_key, baselinePath) #saves the secret key in the baseline's path
-                return True
 
+                return True
         except json.JSONDecodeError:
             print("Invalid JSON")
             return False
         except KeyError:
             print("KEY is missing")
             return False
-
 
     def on_created(self, event):
         if event.is_directory:
@@ -169,22 +170,20 @@ class SentinelHandler(FileSystemEventHandler):
                 self.timers[event.src_path].cancel()
             self.timers.pop(event.src_path, None)  # Removes the entry from the dictionary
 
-            rel_path = str(
-                Path(event.src_path).relative_to(self.folder_path))  # Converts the files absolute path to relative path
+            rel_path = str(Path(event.src_path).relative_to(self.folder_path))  # Converts the files absolute path to relative path
             if rel_path in self.current_hashes:  # Checks if the relative path is in the current Hashes if yes pop it safely
                 self.current_hashes.pop(rel_path, None)
 
     def on_moved(self, event):
         if event.is_directory:
             return
-        print("Old Path: ", event.src_path)
-        print("New Path: ", event.dest_path)
+        print(f"Old Path: {event.src_path}")
+        print(f"New Path: {event.dest_path}")
         with self.lock:
             if event.src_path in self.timers:  # If the old timer exists in the dict, remove it's entry
                 self.timers[event.src_path].cancel()
             self.timers.pop(event.src_path, None)
-            rel_path = str(
-                Path(event.src_path).relative_to(self.folder_path))  # Convert old absolute path to relative path
+            rel_path = str(Path(event.src_path).relative_to(self.folder_path))  # Convert old absolute path to relative path
             if rel_path in self.current_hashes:
                 self.current_hashes.pop(rel_path)
             if self.isExcluded(event.dest_path):
@@ -200,7 +199,7 @@ class SentinelHandler(FileSystemEventHandler):
             freshTimer = Timer(1.0,lambda: self.calculate_after_delay(path, freshTimer))  # Creating the count again from 0
             #Calling lambda without parentheses will not call it immediately, but doing so with parentheses will do so
             # () immediately calls the function
-            # the comma after target_path. That's what makes it a single-element tuple.
+            # the comma after targeted_path. That's what makes it a single-element tuple.
 
             self.timers[path] = freshTimer  # Assigning the new timer to the value of the path
 
@@ -219,7 +218,7 @@ class SentinelHandler(FileSystemEventHandler):
             self.current_hashes[str(folder_to_rel)] = calculated_hash
             # We made sure that every relative file can be added to the dictionary and it's hash value with
             # relative file as a key.
-            print(f"File ready to hash: {path}\n Hash: {calculated_hash}")
+            print(f"File ready to hash: {path}")
 
         except FileNotFoundError:
             print(f"File not found : {path}")
@@ -236,20 +235,23 @@ class SentinelHandler(FileSystemEventHandler):
 #
 # print(handler.timers[path] is new_timer)
 
-def run_monitor(target_path):
+def run_monitor(targeted_path):
     observer = Observer()  # Observer object which starts file observing
     # .update() updates the dictionary... syntax -> destination.update(start)
-    handler = SentinelHandler(target_path=target_path)  # Handles the changes made on OS which was detected by observer
+    handler = SentinelHandler(targeted_path=targeted_path)  # Handles the changes made on OS which was detected by observer
 
     # Initially called verifying the baseline which checks if any modification occured in the baseline, if they don't exists It creates them and proceeds.
     # If the baseline was not found it scans the folder initially then again passes the baseline with new hashes generated
     verifying_baseline = handler.verify_the_baseline(monitorPath="monitor.json", baselinePath="baseline_auth.json",
-                                                     tar_path=target_path, new_hash=None)
+                                                     tar_path=targeted_path, new_hash=None)
     if verifying_baseline is None:
-        new_hashes, skipped_list, excluded_extension = folderScan(target_path)
+        start = time.perf_counter()
+        new_hashes, skipped_list, excluded_extension = folderScan(targeted_path)
+
         handler.current_hashes.update(new_hashes)  # This populates the initial empty current_hashes with the intial scan results
+
         first_time_initialization = handler.verify_the_baseline(monitorPath="monitor.json",
-                                                                baselinePath="baseline_auth.json", tar_path=target_path,
+                                                                baselinePath="baseline_auth.json", tar_path=targeted_path,
                                                                 new_hash=new_hashes) #passing the new hash to the init baseline, now it runs properly
         handler.excluded_extension.extend(excluded_extension)  # Appends the excluded extensions to the class, but we used
         # extension instead of append so that we can add each of it's element of an existing list
@@ -257,12 +259,20 @@ def run_monitor(target_path):
             print("Initialization Failed")
             sys.exit()
         else:
+            print("Initial baseline created")
+            print("The changes will still be recorded, if you want to can run again to see all the files on the path")
             pass
 
     # If the baseline returns True, scan the folder, populate the existing dict which is live calculating hashes,and updates it
     # load the previous baseline's hash and then pass them for comparison
     elif verifying_baseline is True:
-        new_hashes, skipped_list, excluded_extension = folderScan(target_path)
+        returned_dict = load_json(monitorPath="monitor.json")
+        savedFolderPath = Path(returned_dict["folder_path"]).resolve()  # It was a str so we have to convert to Path object first
+        if targeted_path != savedFolderPath: #Earlier didnt converted the targeted path to the same type as savedFolderPath
+            print("Baseline exists, but belongs to different folder")
+            sys.exit()
+
+        new_hashes, skipped_list, excluded_extension = folderScan(targeted_path)
         handler.current_hashes.update(new_hashes)
         handler.excluded_extension.extend(excluded_extension)
         extracted_key = load_json(monitorPath="monitor.json")["files"]
@@ -272,17 +282,36 @@ def run_monitor(target_path):
     elif verifying_baseline is False:
         print("ALERT: Authentication Failed")
         sys.exit()
-    observer.schedule(handler, path=target_path,recursive=True)  # Schedule the handling on the path with recursive file monitoring
+    observer.schedule(handler, path=targeted_path,recursive=True)  # Schedule the handling on the path with recursive file monitoring
     observer.start()  # Starts the observing in the background but returns immediately
     try:
         while True:  # used to prevent immediate return condition and keep the thread alive without hitting 100% CPU
             time.sleep(1)
+
 
     except KeyboardInterrupt:
         observer.stop()  # Stops the background process once we do CTRL+C
 
     observer.join()  # Waits for background process to stop then cleanly exists the thread
 
+def validation_of_path(targeted_path):
+    is_validate = True
+    if not targeted_path.exists():
+        print("ERROR! Invalid file path")
+        is_validate = False
+    elif not targeted_path.is_dir():
+        print(f"'{targeted_path}' is a file not a directory")
+        is_validate = False
+    else:
+        pass
+    return is_validate
+
 if __name__ == '__main__':
-    target_path = input("Enter the path: ").strip()  # Takes the user input
-    run_monitor(target_path=target_path)
+    try:
+        target_path = input("Enter the path: ").strip()  # Takes the user input
+        targeted_path = Path(target_path).resolve()
+        if validation_of_path(targeted_path) is False:
+            sys.exit()
+        run_monitor(targeted_path=targeted_path)
+    except KeyboardInterrupt:
+        print("\nERROR : User stopped the program")

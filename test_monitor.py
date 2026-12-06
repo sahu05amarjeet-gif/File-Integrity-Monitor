@@ -12,6 +12,7 @@ import json
 from monitor import calculate_hash, validDateFolder, comparison, countUnchangedFiles, folderScan, update_json, load_json, userAccessSkippedFiles
 from watcher import SentinelHandler, run_monitor
 import watcher
+from watchdog.events import FileCreatedEvent, FileModifiedEvent, FileMovedEvent, DirModifiedEvent, DirCreatedEvent, DirMovedEvent
 from unittest.mock import MagicMock
 
 def test_calculate_hash(tmp_path):
@@ -213,28 +214,28 @@ def test_nested_structure(tmp_path, monkeypatch):
 def test_user_access_skipped_file(capsys):
     #No files were skipped
     skipped_list = []
-    monitor.userAccessSkippedFiles(skipped_list) #Call the function
+    result = monitor.userAccessSkippedFiles(skipped_list) #Call the function
     captured = capsys.readouterr()
-    assert monitor.userAccessSkippedFiles(skipped_list) is False
+    assert result is False
     assert "No files were skipped" in captured.out
 
 def test_user_access_skipped_file_contains_file(capsys, monkeypatch):
     monkeypatch.setattr("builtins.input", lambda _="" : 'Y')
     skipped_list = ["file1.txt", "file2.txt"]
-    monitor.userAccessSkippedFiles(skipped_list=skipped_list)
+    result = monitor.userAccessSkippedFiles(skipped_list=skipped_list)
     captured = capsys.readouterr()
-    assert monitor.userAccessSkippedFiles(skipped_list=skipped_list) is None
+    assert result is None
     assert "file1.txt" in captured.out #For loop prints the file, that's why we used capsys
     assert "file2.txt" in captured.out
 
 def test_user_skipped_list_choice_is_no(capsys, monkeypatch):
     monkeypatch.setattr("builtins.input", lambda _="" : "N")
     skipped_list = ["file1.txt", "file2.txt"]
-    monitor.userAccessSkippedFiles(skipped_list=skipped_list)
+    result = monitor.userAccessSkippedFiles(skipped_list=skipped_list)
     captured_text = capsys.readouterr()
 
     assert "Thankyou" in captured_text.out
-    assert monitor.userAccessSkippedFiles(skipped_list=skipped_list) is None
+    assert result is None
 
 def test_user_skipped_list_choice_is_invalid(capsys, monkeypatch):
     mock_input = MagicMock(side_effect=['z', 'n']) #Successive calls on each step, first z followed by n
@@ -248,21 +249,28 @@ def test_user_skipped_list_choice_is_invalid(capsys, monkeypatch):
     assert "Thankyou" in captured_text.out
     assert mock_input.call_count == 2
 
-def test_check_extension_exclusion(tmp_path, monkeypatch):
+def test_check_extension_exclusion(tmp_path):
     handler = SentinelHandler(tmp_path)
-    temp_path = tmp_path / "first.txt"
+    temp_path = tmp_path / "first.TXT"
     temp_path.write_text("Hello")
-    return_value = handler.isExcluded(tmp_path)
-    excluded_extension = [".txt"]
+    handler.excluded_extension = [".txt"] #here handler = self, so we need to inspect if our extension is in the excluded_ext
+    return_value = handler.isExcluded(temp_path)
     assert return_value is True
 
+def test_check_no_extension_exclusion(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    temp_path = tmp_path / "first.TXT"
+    temp_path.write_text("Hello")
+    handler.excluded_extension = [] #No extension, so returning false
+    return_value = handler.isExcluded(temp_path)
+    assert return_value is False
 
-# def test_folder_with_no_files(tmp_path, monkeypatch):
-#     folder = tmp_path / "tempFolder"  # Created a temp folder
-#     folder.mkdir()
-#     monkeypatch.setattr("builtins.input", lambda _="": "n")  # Input values by default n
-#     with pytest.raises(SystemExit):  # Checks if it creates a sys.exit() then call the folderScan(folder) inside it
-#         folderScan(folder)
+def test_folder_with_no_files(tmp_path, monkeypatch):
+    folder = tmp_path / "tempFolder"  # Created a temp folder
+    folder.mkdir()
+    monkeypatch.setattr("builtins.input", lambda _="": "n")  # Input values by default n
+    with pytest.raises(SystemExit):  # Checks if it creates a sys.exit() then call the folderScan(folder) inside it
+        folderScan(folder)
 
 
 def test_skipped_files_and_deletion_detection(tmp_path, monkeypatch):
@@ -698,7 +706,7 @@ def test_startup_workflow_false(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(watcher, "Observer", mock_observer_cls)
     returned_value = mock_observer_cls.return_value
     with pytest.raises(SystemExit):
-        run_monitor(target_path=tmp_path)
+        run_monitor(targeted_path=tmp_path)
     captured = capsys.readouterr() #Mistake: I was calling the capsys before calling the method, Used to capture and inspect text in your code
     returned_value.start.assert_not_called() #Checks whether .start() was ever called on the mock observer
     mock_observer_cls.assert_called_once()
@@ -740,7 +748,7 @@ def test_successful_auth_workflow_true(tmp_path, monkeypatch):
     actual_handler = mock_observer_cls.schedule.call_args.args[0] #This calls the args position which was assigned in the schedule
     mock_observer_cls.schedule.assert_called_once_with(actual_handler, path=str(tar_dir), recursive=True) #Schedule the observer
     assert isinstance(actual_handler, SentinelHandler)
-    assert actual_handler.target_path == str(tar_dir) #Remember : The path should always be in string
+    assert actual_handler.targeted_path == str(tar_dir) #Remember : The path should always be in string
     mock_json_load.assert_called_once_with(monitorPath="monitor.json")
     comparison_mock.assert_called_once_with({"first.txt" : "abc1234"},
                                              [],
@@ -820,7 +828,7 @@ def test_initialization_failure_path(tmp_path, monkeypatch):
     mock_folder_scan_return_value = MagicMock(return_value= mock_folder_scan)
     monkeypatch.setattr(watcher, "folderScan", mock_folder_scan_return_value)
     with pytest.raises(SystemExit):
-        run_monitor(target_path=str(folder))
+        run_monitor(targeted_path=str(folder))
     first_scan = mock_scan.call_args_list[0]
     second_scan = mock_scan.call_args_list[1]
 
@@ -833,6 +841,68 @@ def test_initialization_failure_path(tmp_path, monkeypatch):
     mock_observer_cls.schedule.assert_not_called()
     mock_observer_cls.join.assert_not_called()
 
+def test_on_created_excluded_extension_folders(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    temp_file = tmp_path / "first"
+    temp_file.mkdir()
+    event = DirCreatedEvent(str(temp_file))
+    assert handler.on_created(event) is None
+
+def test_on_created_excluded_extension_file(tmp_path, capsys):
+    # Prints the message, then exits. Doesn't debounce
+    handler = SentinelHandler(tmp_path)
+    handler.excluded_extension = [".txt"]
+    handler.debounce_file = MagicMock()
+    temp_file_inside_folder = tmp_path / "first_temp.txt"
+
+    event = FileCreatedEvent(src_path=str(temp_file_inside_folder))
+    handler.on_created(event=event)
+    captured = capsys.readouterr()
+
+    assert f"File created: {event.src_path}" in captured.out
+    handler.debounce_file.assert_not_called()
+
+def test_on_created_excluded_extension_file_with_debounce(tmp_path, capsys):
+    handler = SentinelHandler(tmp_path)
+    handler.excluded_extension = [".tmp"] #Changing the extension worked
+    # Without changing the isExcluded returned True which didnt call the debounce to check if the debounce works, change the extension
+    handler.debounce_file = MagicMock()
+    temp_file = tmp_path / "first.txt"
+
+    event = FileCreatedEvent(src_path=str(temp_file))
+    handler.on_created(event)
+    captured = capsys.readouterr()
+
+    assert f"File created: {event.src_path}" in captured.out
+    handler.debounce_file.assert_called_once_with(event.src_path)
+
+def test_on_moved_folder_exclusion(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    event = DirMovedEvent(src_path=str(folder))
+    assert handler.on_moved(event) is None
+
+def test_on_moved_file_exclusion(tmp_path, capsys):
+    handler = SentinelHandler(tmp_path)
+    handler.debounce_file = MagicMock()
+    mock_timer = MagicMock()
+    handler.excluded_extension = [".tmp"] #Add the file extension which i already set as excluded
+    old_file = tmp_path / "first.txt" #This is an absolute path, im converting this to relative. In relative I'll use file's name
+    new_file = tmp_path / "second.tmp"
+    event = FileMovedEvent(src_path=str(old_file), dest_path=str(new_file))
+    handler.timers = {event.src_path : mock_timer}
+    handler.folder_path = tmp_path.resolve()
+    handler.current_hashes = {str("first.txt") : "abcd1234"}
+    returned = handler.on_moved(event)
+    captured = capsys.readouterr()
+    assert f"Old Path: {event.src_path}" in captured.out
+    assert f"New Path: {event.dest_path}" in captured.out
+    mock_timer.cancel.assert_called_once() #I canceled one time if the path exists in the timer
+    assert event.src_path not in handler.timers #the method pops if the src_path is not in the timer
+    assert "first.txt" not in handler.current_hashes #Current hash should be removed from my relative path
+    assert returned is None #If my dest contains an excluded extension it returns None
+    handler.debounce_file.assert_not_called()
 
 
 

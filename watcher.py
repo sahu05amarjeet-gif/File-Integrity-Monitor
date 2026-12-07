@@ -1,8 +1,12 @@
 import json
+import logging
+import shutil
 import sys
 import time
 import secrets
+from contextlib import suppress
 from json import JSONDecodeError
+from os import WCONTINUED
 from xml.sax import handler
 import os
 from watchdog.observers import Observer
@@ -83,7 +87,6 @@ class SentinelHandler(FileSystemEventHandler):
         return load_saved_hmac_file
 
     def verify_the_baseline(self, monitorPath,  baselinePath,  tar_path, new_hash=None, key_dir = None):
-        start = time.perf_counter()
         try:
             if monitorPath is None:
                 monitorPath = "monitor.json"
@@ -98,6 +101,12 @@ class SentinelHandler(FileSystemEventHandler):
                     print("ALERT: Key doesnt exists")
                     return False
                 else:
+                    #This copies an existing file to another location while preserving the metadata where possible
+                    shutil.copy2(src="monitor.json",dst="monitor.json.bkp") #This contains backup of the previous baseline
+                    #This can be reused once the file corrupts or incompletes, act as a backup.
+                    #Means copy from monitor.json -> monitor.json.bkp
+                    shutil.copy2(src="baseline_auth.json",dst="baseline_auth.json.bkp")
+
                     retrieveExistingKey = self.generate_secret_keys(key_dir) #Retrieving the key using the key_dir as the value which is None bydefault
                     if len(retrieveExistingKey) != 32: print("Invalid Key Length"); return False
                     load_previous_baseline = load_json(monitorPath) #load the previous baseline
@@ -121,22 +130,88 @@ class SentinelHandler(FileSystemEventHandler):
                 return False
 
             else: #If both of the .json doesn't exists then create them.
-                if new_hash is None:
-                    print("SCAN IS REQUIRED")
-                    time.sleep(2)
-                    print("....")
-                    return None
-                start = time.perf_counter()
-                received_new_hash_from_initial_scan = new_hash #Get he hashes created on the initial scan by folderScan()
-                update_json(received_new_hash_from_initial_scan, tar_path, monitorPath) #Pass in the hash and monitor.json path to create the .json if not exists
-                # targeted_path is the path entered by user we have to pass that value
-                retrieve_existing_secret_key = self.generate_secret_keys(key_dir)#load the existing secret key
-                if len(retrieve_existing_secret_key) != 32: #Check if the retrieved key has the exact length of 32 not less than that.
-                    print("Invalid 'Key' length")
-                    return False
-                newly_generated_baseline = load_json(monitorPath)
-                self.save_hmac(newly_generated_baseline, retrieve_existing_secret_key, baselinePath) #saves the secret key in the baseline's path
+                monitor_json_succeed = False
+                baseline_json_succeed = False
+                try:
+                    if new_hash is None:
+                        print("SCAN IS REQUIRED")
+                        time.sleep(2)
+                        print("....")
+                        return None
+                    received_new_hash_from_initial_scan = new_hash #Get he hashes created on the initial scan by folderScan()
+                    # Creating a temp json files
 
+                    baseline_data = {"folder_path" : tar_path,
+                                    "files" : received_new_hash_from_initial_scan
+                                    }
+                    with open("monitor.json.tmp", "w")  as file:
+                        json.dump(baseline_data, file)
+
+                    secret_key = self.generate_secret_keys(key_dir=key_dir) #Loading the secret key
+                    if len(secret_key) != 32: #Check if the retrieved key has the exact length of 32 not less than that.
+                        print("Invalid 'Key' length")
+                        return False
+                    calculated_hmac = self.generate_hmac(baseline=baseline_data, secret_key=secret_key) #Calculate the fresh hmac value
+                    hmac_data = {"hmac" : calculated_hmac} #Creating a temp hmac value and storing it in a json file
+                    with open("baseline_auth.json.tmp", "w") as file:
+                        json.dump(hmac_data, file) #Ensure key gen succeed before writing the file
+
+                    #os.replace() -> needs actual file path rather than the dict. I was passing the dict which was incorrect.
+                    os.replace(src="monitor.json.tmp",dst="monitor.json",src_dir_fd=None, dst_dir_fd=None) #Temp replaces the original content to the temp file
+                    #Replace original with new baseline
+                    monitor_json_succeed = True
+                    baseline_json_succeed = False
+
+                    # While maintaining atomicity, if stopped in mid the original file will not be affected. -> File transactional and Atomicity.
+                    os.replace(src="baseline_auth.json.tmp",dst="baseline_auth.json",src_dir_fd=None, dst_dir_fd=None)
+
+                    baseline_json_succeed = True
+                    monitor_json_succeed = True
+                except PermissionError:
+                    print("Permission was denied")
+                    if monitor_json_succeed and not baseline_json_succeed:
+                        with suppress(OSError): #Suppresses the error thrown by os.remove()
+                            os.remove("monitor.json")
+                    sys.exit()
+                except OSError:
+                    print("File misbehaved")
+                    if not monitor_json_succeed and not baseline_json_succeed:
+                        pass
+                    elif monitor_json_succeed and baseline_json_succeed:
+                        pass
+                    elif not monitor_json_succeed and baseline_json_succeed:
+                        try:
+                            os.remove("baseline_auth.json")
+                        except OSError as rollback_err:
+                            #Throws the error in the cli by converting the values to the string
+                            #Why no f-strings? Due to lazy formatting.
+                            logging.error("Rollback failed for 'baseline_auth.json': %s", rollback_err)
+                            logging.exception("Original file system operation failed")
+                    elif monitor_json_succeed and not baseline_json_succeed:
+                        try:
+                            os.remove("monitor.json")
+                        except OSError as rollback_err:
+                            logging.error("Rollback failed for 'monitor.json': %s", rollback_err)
+                            logging.exception("Rollback was attempted but failed")
+                    sys.exit()
+                except KeyboardInterrupt:
+                    print("Initialization was interrupted")
+                    if monitor_json_succeed and not baseline_json_succeed:
+                        with suppress(OSError):
+                            os.remove("monitor.json")
+                    sys.exit()
+                finally:
+                    is_cleaned = True
+                    for path in ("monitor.json.tmp", "baseline_auth.json.tmp"):
+                        try:
+                            os.remove(path)
+                        except FileNotFoundError:
+                            pass #File deleted or not created
+                        except OSError:
+                            is_cleaned = False
+                            logging.error("Deletion didn't succeed: %s")
+                    if is_cleaned:
+                        print("Clean up completed")
                 return True
         except json.JSONDecodeError:
             print("Invalid JSON")
@@ -245,14 +320,14 @@ def run_monitor(targeted_path):
     verifying_baseline = handler.verify_the_baseline(monitorPath="monitor.json", baselinePath="baseline_auth.json",
                                                      tar_path=targeted_path, new_hash=None)
     if verifying_baseline is None:
-        start = time.perf_counter()
         new_hashes, skipped_list, excluded_extension = folderScan(targeted_path)
 
         handler.current_hashes.update(new_hashes)  # This populates the initial empty current_hashes with the intial scan results
+        try:
+            first_time_initialization = handler.verify_the_baseline(monitorPath="monitor.json",baselinePath="baseline_auth.json", tar_path=targeted_path,new_hash=new_hashes) #passing the new hash to the init baseline, now it runs properly
+        except KeyboardInterrupt:
+            print("Baseline initialization was stopped by the user")
 
-        first_time_initialization = handler.verify_the_baseline(monitorPath="monitor.json",
-                                                                baselinePath="baseline_auth.json", tar_path=targeted_path,
-                                                                new_hash=new_hashes) #passing the new hash to the init baseline, now it runs properly
         handler.excluded_extension.extend(excluded_extension)  # Appends the excluded extensions to the class, but we used
         # extension instead of append so that we can add each of it's element of an existing list
         if first_time_initialization is not True:

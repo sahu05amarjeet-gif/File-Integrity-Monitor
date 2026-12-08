@@ -101,13 +101,14 @@ class SentinelHandler(FileSystemEventHandler):
                     print("ALERT: Key doesnt exists")
                     return False
                 else:
-                    #This copies an existing file to another location while preserving the metadata where possible
-                    shutil.copy2(src="monitor.json",dst="monitor.json.bkp") #This contains backup of the previous baseline
-                    #This can be reused once the file corrupts or incompletes, act as a backup.
-                    #Means copy from monitor.json -> monitor.json.bkp
-                    shutil.copy2(src="baseline_auth.json",dst="baseline_auth.json.bkp")
+                    # #This copies an existing file to another location while preserving the metadata where possible
+                    # shutil.copy2(src="monitor.json",dst="monitor.json.bkp") #This contains backup of the previous baseline
+                    # #This can be reused once the file corrupts or incompletes, act as a backup.
+                    # #Means copy from monitor.json -> monitor.json.bkp
+                    # shutil.copy2(src="baseline_auth.json",dst="baseline_auth.json.bkp")
 
                     retrieveExistingKey = self.generate_secret_keys(key_dir) #Retrieving the key using the key_dir as the value which is None bydefault
+
                     if len(retrieveExistingKey) != 32: print("Invalid Key Length"); return False
                     load_previous_baseline = load_json(monitorPath) #load the previous baseline
                     loaded_previous_hmac_value = self.load_hmac(baselinePath) #load the previous hmac value
@@ -132,6 +133,11 @@ class SentinelHandler(FileSystemEventHandler):
             else: #If both of the .json doesn't exists then create them.
                 monitor_json_succeed = False
                 baseline_json_succeed = False
+                monitor_path = Path(monitorPath)
+                baseline_path = Path(baselinePath)
+                monitor_tmp = monitor_path.with_suffix(".json.tmp")
+                baseline_path_tmp = baseline_path.with_suffix(".json.tmp")
+
                 try:
                     if new_hash is None:
                         print("SCAN IS REQUIRED")
@@ -141,11 +147,11 @@ class SentinelHandler(FileSystemEventHandler):
                     received_new_hash_from_initial_scan = new_hash #Get he hashes created on the initial scan by folderScan()
                     # Creating a temp json files
 
-                    baseline_data = {"folder_path" : tar_path,
+                    baseline_data = {"folder_path" : str(tar_path),
                                     "files" : received_new_hash_from_initial_scan
                                     }
-                    with open("monitor.json.tmp", "w")  as file:
-                        json.dump(baseline_data, file)
+                    with open(monitor_tmp, "w")  as file:
+                        json.dump(baseline_data, file, indent=4)
 
                     secret_key = self.generate_secret_keys(key_dir=key_dir) #Loading the secret key
                     if len(secret_key) != 32: #Check if the retrieved key has the exact length of 32 not less than that.
@@ -153,25 +159,26 @@ class SentinelHandler(FileSystemEventHandler):
                         return False
                     calculated_hmac = self.generate_hmac(baseline=baseline_data, secret_key=secret_key) #Calculate the fresh hmac value
                     hmac_data = {"hmac" : calculated_hmac} #Creating a temp hmac value and storing it in a json file
-                    with open("baseline_auth.json.tmp", "w") as file:
-                        json.dump(hmac_data, file) #Ensure key gen succeed before writing the file
+                    with open(baseline_path_tmp, "w") as file:
+                        json.dump(hmac_data, file, indent=4) #Ensure key gen succeed before writing the file
 
                     #os.replace() -> needs actual file path rather than the dict. I was passing the dict which was incorrect.
-                    os.replace(src="monitor.json.tmp",dst="monitor.json",src_dir_fd=None, dst_dir_fd=None) #Temp replaces the original content to the temp file
+                    os.replace(src=monitor_tmp,dst=monitor_path,src_dir_fd=None, dst_dir_fd=None) #Temp replaces the original content to the temp file
                     #Replace original with new baseline
                     monitor_json_succeed = True
                     baseline_json_succeed = False
 
                     # While maintaining atomicity, if stopped in mid the original file will not be affected. -> File transactional and Atomicity.
-                    os.replace(src="baseline_auth.json.tmp",dst="baseline_auth.json",src_dir_fd=None, dst_dir_fd=None)
+                    os.replace(src=baseline_path_tmp,dst=baseline_path,src_dir_fd=None, dst_dir_fd=None)
 
                     baseline_json_succeed = True
                     monitor_json_succeed = True
+                    return True
                 except PermissionError:
                     print("Permission was denied")
                     if monitor_json_succeed and not baseline_json_succeed:
                         with suppress(OSError): #Suppresses the error thrown by os.remove()
-                            os.remove("monitor.json")
+                            os.remove(monitor_path)
                     sys.exit()
                 except OSError:
                     print("File misbehaved")
@@ -181,7 +188,7 @@ class SentinelHandler(FileSystemEventHandler):
                         pass
                     elif not monitor_json_succeed and baseline_json_succeed:
                         try:
-                            os.remove("baseline_auth.json")
+                            os.remove(baseline_path)
                         except OSError as rollback_err:
                             #Throws the error in the cli by converting the values to the string
                             #Why no f-strings? Due to lazy formatting.
@@ -189,7 +196,7 @@ class SentinelHandler(FileSystemEventHandler):
                             logging.exception("Original file system operation failed")
                     elif monitor_json_succeed and not baseline_json_succeed:
                         try:
-                            os.remove("monitor.json")
+                            os.remove(monitor_path)
                         except OSError as rollback_err:
                             logging.error("Rollback failed for 'monitor.json': %s", rollback_err)
                             logging.exception("Rollback was attempted but failed")
@@ -198,21 +205,21 @@ class SentinelHandler(FileSystemEventHandler):
                     print("Initialization was interrupted")
                     if monitor_json_succeed and not baseline_json_succeed:
                         with suppress(OSError):
-                            os.remove("monitor.json")
+                            os.remove(monitor_path)
                     sys.exit()
                 finally:
                     is_cleaned = True
-                    for path in ("monitor.json.tmp", "baseline_auth.json.tmp"):
+                    for path in (monitor_tmp, baseline_path_tmp):
                         try:
                             os.remove(path)
                         except FileNotFoundError:
                             pass #File deleted or not created
                         except OSError:
                             is_cleaned = False
-                            logging.error("Deletion didn't succeed: %s")
+                            logging.error("Deletion didn't succeed: %s", path)
                     if is_cleaned:
                         print("Clean up completed")
-                return True
+
         except json.JSONDecodeError:
             print("Invalid JSON")
             return False
@@ -315,7 +322,7 @@ def run_monitor(targeted_path):
     # .update() updates the dictionary... syntax -> destination.update(start)
     handler = SentinelHandler(targeted_path=targeted_path)  # Handles the changes made on OS which was detected by observer
 
-    # Initially called verifying the baseline which checks if any modification occured in the baseline, if they don't exists It creates them and proceeds.
+    # Initially called verifying the baseline which checks if any modification occurred in the baseline, if they don't exists It creates them and proceeds.
     # If the baseline was not found it scans the folder initially then again passes the baseline with new hashes generated
     verifying_baseline = handler.verify_the_baseline(monitorPath="monitor.json", baselinePath="baseline_auth.json",
                                                      tar_path=targeted_path, new_hash=None)
@@ -350,7 +357,7 @@ def run_monitor(targeted_path):
         new_hashes, skipped_list, excluded_extension = folderScan(targeted_path)
         handler.current_hashes.update(new_hashes)
         handler.excluded_extension.extend(excluded_extension)
-        extracted_key = load_json(monitorPath="monitor.json")["files"]
+        extracted_key = returned_dict["files"]
         comparison(new_hashes, skipped_list, extracted_key)
 
     # If the returned values is False, i.e the File was changed and should be immediately prevent further scanning

@@ -500,11 +500,66 @@ def test_first_time_initialization(tmp_path): #Both json doesn't exists
     generated_hmac = handler.load_hmac(baselinePath=tmp_path / "baseline_auth.json") #load the prev generated hmac
     saved_baseline = load_json(monitorPath=tmp_path/"monitor.json") #call the saved baseline of dict
     generate_frsh_baseline = handler.generate_hmac(baseline=saved_baseline, secret_key=saved_secret_key) #generate the fresh baseline
+
     assert testingFunction == True
     assert (tmp_path / "monitor.json").exists()
     assert (tmp_path / "baseline_auth.json").exists()
     assert (temp_file / "secret.key").exists()
+    assert len(saved_secret_key) == 32
+    assert generate_frsh_baseline
+    assert not (tmp_path / "monitor.json.tmp").exists() #Verifies both the temp files created by function is removed
+    assert not (tmp_path / "baseline_auth.json.tmp").exists()
+    assert newHashes == saved_baseline["files"] #Verifies the new hashes matches the loaded hash from the baseline
+    assert saved_baseline["folder_path"] == str(folder) #Checks if my saved_baseline's folder path matches the folder path as a string
     assert hmac.compare_digest(generated_hmac, generate_frsh_baseline)
+
+def test_interruption_during_initialization(tmp_path, monkeypatch):
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    newHash = {
+        "test.txt" : "abc1234",
+        "video.mp4" : "abcd1234"
+    }
+    temp_file = tmp_path / "keys"
+    temp_file.mkdir()
+    mock_replace = MagicMock(side_effect=KeyboardInterrupt)
+    monkeypatch.setattr(os, "replace", mock_replace)
+    with pytest.raises(SystemExit): #It might raise an error
+        handler.verify_the_baseline(monitorPath=tmp_path/"monitor.json", baselinePath=tmp_path/"baseline_auth.json", new_hash=newHash, tar_path=folder, key_dir=temp_file)
+
+    assert not (tmp_path / "monitor.json.tmp").exists()
+    assert not (tmp_path / "baseline_auth.json.tmp").exists()
+    mock_replace.assert_called_once()
+
+def test_interruption_during_second_replacement(tmp_path, monkeypatch):
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    newHash = {
+        "test.txt": "abc1234",
+        "video.mp4": "abcd1234"
+    }
+    temp_file = tmp_path / "keys"
+    temp_file.mkdir()
+    original_ans = os.replace #Saves a backup reference to python's real os.replace function before monkeypatch overwrites os.replace
+    #If called inside a function, then it will be infinite loop.
+    calls = 0 #Acts as a counter to which call is currently running
+    def fake_replace(src, dst, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1: #If call is 1, return the original_ans
+            return original_ans(src, dst, **kwargs)
+        raise OSError #If not then raise the error
+    mock = MagicMock(side_efect=fake_replace)
+    monkeypatch.setattr(os, "replace", mock)
+    handler.verify_the_baseline(monitorPath=tmp_path/"monitor.json", baselinePath=tmp_path/"baseline_auth.json", tar_path=folder, new_hash=newHash, key_dir=temp_file)
+    assert not (tmp_path / "monitor.json.tmp").exists()
+    assert not (tmp_path / "baseline_auth.json.tmp").exists()
+    assert not (tmp_path / "monitor.json").exists()
+    assert not (tmp_path / "baseline_auth.json").exists()
+    assert mock.call_count == 2 #Why twice? 1st time was successful, second time the error occurred
+
 
 def test_existing_baseline_valid_authentication(tmp_path): #Second time file running
     handler = SentinelHandler(tmp_path)
@@ -719,6 +774,7 @@ def test_successful_auth_workflow_true(tmp_path, monkeypatch):
     file = tar_dir / "first.txt"
     file.write_text("Hello World")
     monkeypatch.setattr(watcher.SentinelHandler, "verify_the_baseline", lambda *args, **kwargs: True)
+
     monkeypatch.setattr(watcher, "Observer", lambda: mock_observer_cls) #Replaces the Observer in watcher in my 'monitor.py' to MagicMock
     monkeypatch.setattr("builtins.input", lambda _: "n")
     monkeypatch.setattr(time, "sleep", MagicMock(side_effect=KeyboardInterrupt))
@@ -744,11 +800,11 @@ def test_successful_auth_workflow_true(tmp_path, monkeypatch):
     comparison_mock = MagicMock() #Check whether the function was called
     monkeypatch.setattr(watcher, "comparison", comparison_mock)
 
-    watcher.run_monitor(str(tar_dir)) #remember to pass the folder as a string
+    watcher.run_monitor(tar_dir) #remember to pass the folder as a string
     actual_handler = mock_observer_cls.schedule.call_args.args[0] #This calls the args position which was assigned in the schedule
-    mock_observer_cls.schedule.assert_called_once_with(actual_handler, path=str(tar_dir), recursive=True) #Schedule the observer
+    mock_observer_cls.schedule.assert_called_once_with(actual_handler, path=tar_dir, recursive=True) #Schedule the observer
     assert isinstance(actual_handler, SentinelHandler)
-    assert actual_handler.targeted_path == str(tar_dir) #Remember : The path should always be in string
+    assert actual_handler.targeted_path == tar_dir #Remember : Pass the folder as a Path object
     mock_json_load.assert_called_once_with(monitorPath="monitor.json")
     comparison_mock.assert_called_once_with({"first.txt" : "abc1234"},
                                              [],
@@ -756,7 +812,7 @@ def test_successful_auth_workflow_true(tmp_path, monkeypatch):
     mock_observer_cls.start.assert_called_once() #Starts the observer
     mock_observer_cls.stop.assert_called_once()
     mock_observer_cls.join.assert_called_once()
-    mock_scan.assert_called_once_with(str(tar_dir))
+    mock_scan.assert_called_once_with(tar_dir)
 
 def testing_none_condition(tmp_path, monkeypatch):
     mock_observer_cls = MagicMock() #initializing the magic mock

@@ -196,7 +196,7 @@ class SentinelHandler(FileSystemEventHandler):
                             logging.exception("Original file system operation failed")
                     elif monitor_json_succeed and not baseline_json_succeed:
                         try:
-                            os.remove(monitor_path)
+                            os.remove(monitor_path) #Removes only the monitor path
                         except OSError as rollback_err:
                             logging.error("Rollback failed for 'monitor.json': %s", rollback_err)
                             logging.exception("Rollback was attempted but failed")

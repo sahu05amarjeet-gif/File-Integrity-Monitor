@@ -2,9 +2,9 @@ import hashlib
 import hmac
 import os
 import time
+from pathlib import Path
 
 import pytest
-from _pytest import monkeypatch
 
 import monitor
 # from unittest import result
@@ -559,6 +559,94 @@ def test_interruption_during_second_replacement(tmp_path, monkeypatch):
     assert not (tmp_path / "monitor.json").exists()
     assert not (tmp_path / "baseline_auth.json").exists()
     assert mock.call_count == 2 #Why twice? 1st time was successful, second time the error occurred
+
+def test_interruption_before_first_replacement(tmp_path, monkeypatch): #OSError before the first replacement succeeds
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    newHashes = {
+        "test.txt" : "abcd1234",
+        "video.mp4" : "abc321"
+    }
+    temp_file = tmp_path / "keys"
+    temp_file.mkdir()
+    mock_result = MagicMock(side_effect=OSError)
+    monkeypatch.setattr(os, "replace", mock_result)
+    with pytest.raises(SystemExit):
+        handler.verify_the_baseline(monitorPath=tmp_path/"monitor.json",baselinePath=tmp_path/"baseline_auth.json", new_hash=newHashes, tar_path=folder, key_dir=temp_file)
+    mock_result.assert_called_once()
+    assert not (tmp_path / "monitor.json.tmp").exists()
+    assert not (tmp_path / "baseline_auth.json.tmp").exists()
+    assert not (tmp_path / "monitor.json").exists()
+    assert not (tmp_path / "baseline_auth.json").exists()
+
+def test_rollback_failure(tmp_path, monkeypatch, caplog):
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    temp_file = tmp_path / "keys"
+    temp_file.mkdir()
+    newHashes = {
+        "test.txt": "abcd1234",
+        "video.mp4": "abc321"
+    }
+    original_os = os.replace
+    calls = 0
+    def fake_result(src, dst, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return original_os(src, dst, *args, **kwargs)
+        raise OSError
+
+    original_remove = os.remove
+    target_path = tmp_path / "monitor.json"
+    def fake_remove(path, *args, **kwargs):#here we needed a specific condition to prevent it from proceeding, that's why we used a separate test function to to make that happen. Or else everything would have stopped if i passed the one liner
+        if Path(path) == target_path: #Checks if the path we got is same as the target path, if yes then throw error rest all cleanup is successful
+            raise OSError("Rollback failed")
+        return original_remove(path, *args, **kwargs)
+    mock_result = MagicMock(side_effect=fake_result)
+    mock_remove_value = MagicMock(side_effect=fake_remove)
+    monkeypatch.setattr(os, "replace", mock_result)
+    monkeypatch.setattr(os, "remove", mock_remove_value)
+
+    with pytest.raises(SystemExit):
+        handler.verify_the_baseline(monitorPath=tmp_path/"monitor.json", baselinePath=tmp_path/"baseline_auth.json", tar_path=folder, new_hash=newHashes, key_dir=temp_file)
+    assert not (tmp_path / "monitor.json.tmp").exists()
+    assert (tmp_path / "monitor.json").exists()
+    assert not (tmp_path / "baseline_auth.json.tmp").exists()
+    assert not (tmp_path / "baseline_auth.json").exists()
+    mock_remove_value.assert_any_call(tmp_path / "monitor.json") #Rollback should be done only for monitor.json
+    #called_once_ was the cause because the remove was called 3 times it should be checked for 3 times called rather than once
+    assert mock_remove_value.call_count == 3
+    assert "Rollback failed" in caplog.text
+
+
+def test_cleanup_error_succeed(tmp_path, monkeypatch, caplog):
+    handler = SentinelHandler(tmp_path)
+    folder = tmp_path / "first"
+    folder.mkdir()
+    newHashes = {
+        "test.txt": "abcd1234",
+        "video.mp4": "abc321"
+    }
+    temp_file = tmp_path / "keys"
+    temp_file.mkdir()
+
+    original_remove = os.remove
+    target_path = tmp_path / "monitor.json.tmp"
+    def fake_remove(path, *args, **kwargs):
+        if Path(path) == target_path:
+            raise OSError("Deletion didn't succeed")
+        return original_remove(path, *args, **kwargs)
+    mock_returned_value = MagicMock(side_effect=fake_remove)
+    monkeypatch.setattr(os, "remove", mock_returned_value)
+    handler.verify_the_baseline(monitorPath=tmp_path/"monitor.json", baselinePath=tmp_path/"baseline_auth.json", tar_path=folder, new_hash=newHashes, key_dir=temp_file)
+    assert not (tmp_path / "monitor.json.tmp").exists()
+    assert not (tmp_path / "baseline_auth.json.tmp").exists()
+    assert (tmp_path / "monitor.json").exists()
+    assert (tmp_path / "baseline_auth.json").exists()
+    assert "Deletion didn't succeed" in caplog.text
 
 
 def test_existing_baseline_valid_authentication(tmp_path): #Second time file running

@@ -12,7 +12,8 @@ import json
 from monitor import calculate_hash, validDateFolder, comparison, countUnchangedFiles, folderScan, update_json, load_json, userAccessSkippedFiles
 from watcher import SentinelHandler, run_monitor
 import watcher
-from watchdog.events import FileCreatedEvent, FileModifiedEvent, FileMovedEvent, DirModifiedEvent, DirCreatedEvent, DirMovedEvent
+from watchdog.events import FileCreatedEvent, FileModifiedEvent, FileMovedEvent, DirModifiedEvent, DirCreatedEvent, \
+    DirMovedEvent, FileDeletedEvent
 from unittest.mock import MagicMock
 
 def test_calculate_hash(tmp_path):
@@ -551,9 +552,10 @@ def test_interruption_during_second_replacement(tmp_path, monkeypatch):
         if calls == 1: #If call is 1, return the original_ans
             return original_ans(src, dst, **kwargs)
         raise OSError #If not then raise the error
-    mock = MagicMock(side_efect=fake_replace)
+    mock = MagicMock(side_effect=fake_replace)
     monkeypatch.setattr(os, "replace", mock)
-    handler.verify_the_baseline(monitorPath=tmp_path/"monitor.json", baselinePath=tmp_path/"baseline_auth.json", tar_path=folder, new_hash=newHash, key_dir=temp_file)
+    with pytest.raises(SystemExit): #Raised a system exit
+        handler.verify_the_baseline(monitorPath=tmp_path/"monitor.json", baselinePath=tmp_path/"baseline_auth.json", tar_path=folder, new_hash=newHash, key_dir=temp_file)
     assert not (tmp_path / "monitor.json.tmp").exists()
     assert not (tmp_path / "baseline_auth.json.tmp").exists()
     assert not (tmp_path / "monitor.json").exists()
@@ -1020,12 +1022,83 @@ def test_on_created_excluded_extension_file_with_debounce(tmp_path, capsys):
     assert f"File created: {event.src_path}" in captured.out
     handler.debounce_file.assert_called_once_with(event.src_path)
 
+def test_on_modified_allowed_file_modification(tmp_path, capsys):
+    handler = SentinelHandler(tmp_path)
+    handler.excluded_extension = [".tmp"]
+    handler.debounce_file = MagicMock()
+    temp_file = tmp_path / "test.txt"
+
+    event = FileModifiedEvent(src_path=str(temp_file))
+    handler.on_modified(event)
+    captured = capsys.readouterr()
+    assert f"File modified: {event.src_path}" in captured.out
+    handler.debounce_file.assert_called_once()
+    handler.debounce_file.assert_called_once_with(event.src_path)
+
+def test_on_modified_not_allowed_file_modify(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    handler.excluded_extension = [".txt"]
+    handler.debounce_file = MagicMock() #Mocking the debounce file
+    temp_file = tmp_path / "first.txt"
+
+    event = FileModifiedEvent(src_path=str(temp_file))
+    handler.on_modified(event)
+    handler.debounce_file.assert_not_called()
+
+def test_on_deleted_files(tmp_path, capsys):
+    handler = SentinelHandler(tmp_path)
+    mock_timer = MagicMock()
+    temp_file = tmp_path / "test.txt"
+    event = FileDeletedEvent(src_path=str(temp_file))
+    handler.timers = {event.src_path : mock_timer}
+    handler.folder_path = tmp_path.resolve()
+    handler.current_hashes = {str("test.txt") : "abcd1234"}
+    handler.on_deleted(event)
+    captured = capsys.readouterr()
+    assert not "test.txt" in handler.current_hashes
+    #Assert cancelled called once only
+    mock_timer.cancel.assert_called_once()
+    assert event.src_path not in handler.timers
+    assert f"File deleted: {event.src_path}" in captured.out
+
+def test_no_pending_time_scenario(tmp_path, capsys):
+    handler = SentinelHandler(tmp_path)
+    temp_file = tmp_path / "test.txt"
+    event = FileDeletedEvent(src_path=str(temp_file))
+    handler.current_hashes = {str("test.txt") : "abcd1234"}
+    handler.on_deleted(event)
+    captured = capsys.readouterr()
+    assert "test.txt" not in handler.current_hashes
+    assert f"File deleted: {event.src_path}" in captured.out
+
+
 def test_on_moved_folder_exclusion(tmp_path):
     handler = SentinelHandler(tmp_path)
     folder = tmp_path / "first"
     folder.mkdir()
     event = DirMovedEvent(src_path=str(folder))
     assert handler.on_moved(event) is None
+
+def test_moving_a_file_to_allowed_extension(tmp_path, capsys):
+    handler = SentinelHandler(tmp_path)
+    handler.debounce_file = MagicMock()
+    handler.excluded_extension = [".tmp"]
+    mock_timer = MagicMock()
+    old_file = tmp_path / "first.txt"
+    new_file = tmp_path / "second.txt"
+
+    event = FileMovedEvent(src_path=str(old_file), dest_path=str(new_file))
+    handler.timers = {event.src_path : mock_timer}
+    handler.folder_path = tmp_path.resolve()
+    handler.current_hashes = {str("first.txt") : "abcd1234"}
+    handler.on_moved(event)
+    captured = capsys.readouterr()
+    assert f"Old Path: {event.src_path}" in captured.out
+    assert f"New Path: {event.dest_path}" in captured.out
+
+    handler.debounce_file.assert_called_once_with(event.dest_path) #or str(tmp_path/"second.txt")
+    mock_timer.cancel.assert_called_once()
+    assert "first.txt" not in handler.current_hashes
 
 def test_on_moved_file_exclusion(tmp_path, capsys):
     handler = SentinelHandler(tmp_path)

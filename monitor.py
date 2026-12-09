@@ -89,7 +89,7 @@ def folderScan(userEnterFolderPath):
         print("******************************************************************************")
         print("")
         print("==============================================================")
-        validateTheInput = input("Enter the extension you want to exclude:(ex: .pdf, .mkv): ").lower()
+        validateTheInput = input("Enter the extension you want to exclude:(ex: .pdf, .mkv): ").lower().strip()
         print("=============================================================")
         # Check if the entered extension is correct and if it doesnt exists in the entered path
         while not validateTheInput.endswith(validExtensions):
@@ -120,10 +120,8 @@ def folderScan(userEnterFolderPath):
         print("Not a valid input\nTry again!")
         sys.exit()
 
-    for item in contentsOfFolder.rglob(
-            "*"):  # This .rglob("*") -> will search for the files and folders in the directories and sub-dir recusively in the given path object
-        relative_path = item.relative_to(
-            contentsOfFolder)  # give me the relative path of the ITEMS which are starting from the monitored root (contentsOfFolder)
+    for item in contentsOfFolder.rglob("*"):  # This .rglob("*") -> will search for the files and folders in the directories and sub-dir recusively in the given path object
+        relative_path = item.relative_to(contentsOfFolder)  # give me the relative path of the ITEMS which are starting from the monitored root (contentsOfFolder)
         relativePathStr = str(relative_path)
 
         if item.is_file() and (item.suffix.lower() == validateTheInput or item.suffix.lower() == validateDoubleInput):
@@ -268,6 +266,7 @@ if __name__ == '__main__':
             print("No baseline found")
             print("Initial baseline created successfully")
             print("Run the program again to detect the changes")
+
 
     except json.JSONDecodeError:
         print("Error: monitor.json contains invalid JSON")

@@ -227,54 +227,100 @@ class SentinelHandler(FileSystemEventHandler):
             print("KEY is missing")
             return False
 
+    def is_transient_file(self, path):
+        fileName = Path(path).name
+        transient_suffix = (".kate-swp",)
+        transient_prefix = (".goutputstream-",)
+        if fileName.endswith(transient_suffix) or fileName.startswith(transient_prefix):
+            return True
+        return False
     def on_created(self, event):
         if event.is_directory:
             return
-        print(f"File created: {event.src_path}")
-        if self.isExcluded(event.src_path):
-            return
-        self.debounce_file(event.src_path)
+        if not self.is_transient_file(event.src_path):
+            print(f"File created: {event.src_path}")
+            if self.isExcluded(event.src_path):
+                return
+            self.debounce_file(event.src_path)
 
     def on_modified(self, event):
         if event.is_directory:
             return
-        print(f"File modified: {event.src_path}")
-        if self.isExcluded(event.src_path):
-            return
-        self.debounce_file(event.src_path)  # Passing the modified file path
+        if not self.is_transient_file(event.src_path):
+            print(f"File modified: {event.src_path}")
+            if self.isExcluded(event.src_path):
+                return
+            self.debounce_file(event.src_path) # Passing the modified file path
 
     def on_deleted(self, event):  # Performs cleanup operation
         if event.is_directory:
             return
-        print(f"File deleted: {event.src_path}")
-        with self.lock:
-            if event.src_path in self.timers:  # Checks if the path exists in the timer if yes then cancel the timer and remove it
-                self.timers[event.src_path].cancel()
-            self.timers.pop(event.src_path, None)  # Removes the entry from the dictionary
+        if not self.is_transient_file(event.src_path):
+            print(f"File deleted: {event.src_path}")
+            with self.lock:
+                if event.src_path in self.timers:  # Checks if the path exists in the timer if yes then cancel the timer and remove it
+                    self.timers[event.src_path].cancel()
+                self.timers.pop(event.src_path, None)  # Removes the entry from the dictionary
 
-            rel_path = str(Path(event.src_path).relative_to(self.folder_path))  # Converts the files absolute path to relative path
-            if rel_path in self.current_hashes:  # Checks if the relative path is in the current Hashes if yes pop it safely
-                self.current_hashes.pop(rel_path, None)
-
+                rel_path = str(Path(event.src_path).relative_to(self.folder_path))  # Converts the files absolute path to relative path
+                if rel_path in self.current_hashes:  # Checks if the relative path is in the current Hashes if yes pop it safely
+                    self.current_hashes.pop(rel_path, None)
     def on_moved(self, event):
         if event.is_directory:
             return
-        print(f"Old Path: {event.src_path}")
-        print(f"New Path: {event.dest_path}")
-        with self.lock:
-            if event.src_path in self.timers:  # If the old timer exists in the dict, remove it's entry
-                self.timers[event.src_path].cancel()
-            self.timers.pop(event.src_path, None)
-            rel_path = str(Path(event.src_path).relative_to(self.folder_path))  # Convert old absolute path to relative path
-            if rel_path in self.current_hashes:
-                self.current_hashes.pop(rel_path)
-            if self.isExcluded(event.dest_path):
-                return
-        self.debounce_file(event.dest_path)  # Send the new path destination to the debounce
+        # If the file has moved from normal to temp file ext, then see if it exists inside the timers and remove it from the timers and don't update the hash
+        if self.is_transient_file(event.src_path):
+            with self.lock:
+                if event.src_path in self.timers:
+                    self.timers[event.src_path].cancel()
+                self.timers.pop(event.src_path, None)
+                rel_path = str(Path(event.src_path).relative_to(self.folder_path)) #Relative to folder_path
+                if rel_path in self.current_hashes:
+                    self.current_hashes.pop(rel_path, None)
+
+        src_is_temp = self.is_transient_file(event.src_path)
+        dest_is_temp = self.is_transient_file(event.dest_path)
+        if src_is_temp and not dest_is_temp:  # Temp -> Normal
+            with self.lock:
+                if event.src_path in self.timers: #Because my src path is temp, I need to remove its value
+                    self.timers[event.src_path].cancel()
+                self.timers.pop(event.src_path, None)
+                rel_path = str(Path(event.src_path).relative_to(self.folder_path))
+                if rel_path in self.current_hashes:
+                    self.current_hashes.pop(rel_path, None)
+            print(f"File modified: {event.dest_path}") #This was called by temp -> normal file, so different operators can produce different filesystem work
+            self.debounce_file(event.dest_path) #Since the file gets to normal, debounce will be checked
+
+        if src_is_temp and dest_is_temp: # Temp -> Temp
+            with self.lock:
+                if event.src_path in self.timers:
+                    self.timers[event.src_path].cancel()
+                if event.dest_path in self.timers:
+                    self.timers[event.dest_path].cancel()
+                self.timers.pop(event.src_path, None)
+                self.timers.pop(event.dest_path, None)
+                src_rel = str(Path(event.src_path).relative_to(self.folder_path))
+                dest_rel = str(Path(event.dest_path).relative_to(self.folder_path))
+                if src_rel in self.current_hashes:
+                    self.current_hashes.pop(src_rel)
+                if dest_rel in self.current_hashes:
+                    self.current_hashes.pop(dest_rel)
+        if not src_is_temp and not dest_is_temp:
+            print(f"Old Path: {event.src_path}")
+            print(f"New Path: {event.dest_path}")
+            with self.lock:
+                if event.src_path in self.timers:  # If the old timer exists in the dict, remove it's entry
+                    self.timers[event.src_path].cancel()
+                self.timers.pop(event.src_path, None)
+                rel_path = str(Path(event.src_path).relative_to(self.folder_path))  # Convert old absolute path to relative path
+                if rel_path in self.current_hashes:
+                    self.current_hashes.pop(rel_path)
+                if self.isExcluded(event.dest_path):
+                    return
+            self.debounce_file(event.dest_path)  # Send the new path destination to the debounce
 
     def debounce_file(self, path):
         with self.lock:  # Acquires the lock and releases without any error
-
             if path in self.timers:  # If the path is in the dictionary that means it has been modified so reset the counter
                 self.timers[path].cancel()  # Cancelling the prev timer and creating a new countdown
 
@@ -296,11 +342,12 @@ class SentinelHandler(FileSystemEventHandler):
         try:
             folder_to_rel = Path(path).relative_to(self.folder_path)  # Converts the absolute file path relative to folder path
             # Converts the absolute path to the Path object
-            calculated_hash = calculate_hash(path)  # Calculates the hash value of the file path
-            self.current_hashes[str(folder_to_rel)] = calculated_hash
+            calculated_hash = calculate_hash(path) # Calculates the hash value of the file path
+
+            with self.lock:
+                self.current_hashes[str(folder_to_rel)] = calculated_hash
             # We made sure that every relative file can be added to the dictionary and it's hash value with
             # relative file as a key.
-            print(f"File ready to hash: {path}")
 
         except FileNotFoundError:
             print(f"File not found : {path}")
@@ -342,7 +389,7 @@ def run_monitor(targeted_path):
             sys.exit()
         else:
             print("Initial baseline created")
-            print("The changes will still be recorded, if you want to can run again to see all the files on the path")
+            print("The changes will still be recorded, If you want, you can run the program again to see all the files on the path")
             pass
 
     # If the baseline returns True, scan the folder, populate the existing dict which is live calculating hashes,and updates it

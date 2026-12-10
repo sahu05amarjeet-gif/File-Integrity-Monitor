@@ -76,7 +76,7 @@ def folderScan(userEnterFolderPath):
         print(f"'{userEnterFolderPath}' is not a file")
         sys.exit()  # to avoid any program to move further,as it will cause unpacking error
     print("=======================================================")
-    userChooseSkipExt = input("Do you wish to exclude any file from scanning?(Y/N): ").lower()
+    userChooseSkipExt = input("Do you wish to exclude any file from scanning?(Y/N): ").lower().strip()
     print("=======================================================")
     if userChooseSkipExt == 'n':
         print(
@@ -84,9 +84,9 @@ def folderScan(userEnterFolderPath):
         pass
     elif userChooseSkipExt == 'y':
         print("")
-        print("******************************************************************************")
-        print("Tip: Skipping the large files like movies or huge docs can save the scan time")
-        print("******************************************************************************")
+        print("******************************************************************************************************")
+        print("Tip: Skipping the large files like movies or large documents could explicitly reduce the scanning time")
+        print("******************************************************************************************************")
         print("")
         print("==============================================================")
         validateTheInput = input("Enter the extension you want to exclude:(ex: .pdf, .mkv): ").lower().strip()
@@ -207,23 +207,21 @@ def comparison(current_scan, skipped_scan, previous_scan):  # requires parameter
             global countDeletedFiles
             countDeletedFiles += 1
 
-
-if __name__ == '__main__':
-    print("================================================")
-
-    userInput = input("Enter the folder path: ").strip()
-    while not userInput:
-        print("Path cannot be empty")
+try:
+    if __name__ == '__main__':
+        print("================================================")
         userInput = input("Enter the folder path: ").strip()
+        while not userInput:
+            print("Path cannot be empty")
+            userInput = input("Enter the folder path: ").strip()
 
-    userEnterFolderPath = Path(userInput).resolve()
-    print("================================================")
+        userEnterFolderPath = Path(userInput).resolve()
+        print("================================================")
 
-    new_hashes = {}
-    folderPath = {}
-    skipped_list = []
-    file_path = userEnterFolderPath
-    try:
+        new_hashes = {}
+        folderPath = {}
+        skipped_list = []
+        file_path = userEnterFolderPath
         if os.path.exists(monitorPath):
             returnedDic = load_json()
 
@@ -268,17 +266,18 @@ if __name__ == '__main__':
             print("Run the program again to detect the changes")
 
 
-    except json.JSONDecodeError:
-        print("Error: monitor.json contains invalid JSON")
-    except KeyError:
-        print("Warning: either folder_path or files are missing from JSON data.")
-    except FileNotFoundError:
-        print("Folder not found")
-    except NotADirectoryError:
-        print("Not a folder")
-    except Exception as e:
-        print(f"An error occurred: {e}")
-
+except json.JSONDecodeError:
+    print("Error: monitor.json contains invalid JSON")
+except KeyError:
+    print("Warning: either folder_path or files are missing from JSON data.")
+except FileNotFoundError:
+    print("Folder not found")
+except NotADirectoryError:
+    print("Not a folder")
+except Exception as e:
+    print(f"An error occurred: {e}")
+except KeyboardInterrupt:
+    print("\nERROR : User stopped the program")
 # Note: Video files such as .mpv, .mp4 and .avi etc are currently excluded to reduce the scanning time.
 # They are intentionally skipped, not treated as deleted.
 # A future version may allow users to configure which file types are monitored or view skipped files individually.

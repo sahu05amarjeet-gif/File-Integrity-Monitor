@@ -987,6 +987,27 @@ def test_initialization_failure_path(tmp_path, monkeypatch):
     mock_observer_cls.schedule.assert_not_called()
     mock_observer_cls.join.assert_not_called()
 
+def test_transient_file_true(tmp_path):
+    temp_file = tmp_path / "temp_file.org"
+    temp_file_2 = tmp_path / ".gdot-temp_file"
+    temp_file_name = temp_file.name
+    temp_file_name_2 = temp_file_2.name
+    suffix, prefix = (".org",), (".gdot-",)
+    assert temp_file_name == "temp_file.org"
+    assert temp_file_name.endswith(suffix)
+    assert temp_file_name_2.startswith(prefix)
+
+def test_transient_file_false(tmp_path):
+    temp_file = tmp_path / "temp_file"
+    temp_file_2 = tmp_path / "fixed_temp_file"
+    temp_file_name = temp_file.name
+    temp_file_name_2 = temp_file_2.name
+    suffix, prefix = (".org",), (".gdot-",)
+    assert temp_file_name == "temp_file"
+    assert not temp_file_name.endswith(suffix)
+    assert not temp_file_name_2.startswith(prefix)
+
+
 def test_on_created_excluded_extension_folders(tmp_path):
     handler = SentinelHandler(tmp_path)
     temp_file = tmp_path / "first"
@@ -1008,6 +1029,24 @@ def test_on_created_excluded_extension_file(tmp_path, capsys):
     assert f"File created: {event.src_path}" in captured.out
     handler.debounce_file.assert_not_called()
 
+def test_on_created_ignores_transient_file(tmp_path, capsys):
+    handler = SentinelHandler(tmp_path)
+    handler.excluded_extension = [".txt"]
+    handler.debounce_file = MagicMock()
+
+    #Use the original extension for exclusion
+    transient_file = tmp_path / "temp_file.kate-swp" #Since this will return True the below method will not run and the output will be empty string
+    event = FileCreatedEvent(src_path=str(transient_file))
+
+
+    handler.on_created(event=event)
+    captured = capsys.readouterr()
+
+    assert captured.out == ""
+    handler.debounce_file.assert_not_called()
+
+
+
 def test_on_created_excluded_extension_file_with_debounce(tmp_path, capsys):
     handler = SentinelHandler(tmp_path)
     handler.excluded_extension = [".tmp"] #Changing the extension worked
@@ -1021,6 +1060,19 @@ def test_on_created_excluded_extension_file_with_debounce(tmp_path, capsys):
 
     assert f"File created: {event.src_path}" in captured.out
     handler.debounce_file.assert_called_once_with(event.src_path)
+
+def test_on_modified_ignores_transient_file(tmp_path, capsys):
+    handler = SentinelHandler(tmp_path)
+    handler.excluded_extension = [".tmp"]
+    handler.debounce_file = MagicMock()
+    temp_file = tmp_path / ".goutputstream-fake_temp"
+
+    event = FileModifiedEvent(src_path=str(temp_file))
+    handler.on_modified(event=event)
+    captured = capsys.readouterr()
+
+    assert captured.out == ""
+    handler.debounce_file.assert_not_called()
 
 def test_on_modified_allowed_file_modification(tmp_path, capsys):
     handler = SentinelHandler(tmp_path)
@@ -1044,6 +1096,21 @@ def test_on_modified_not_allowed_file_modify(tmp_path):
     event = FileModifiedEvent(src_path=str(temp_file))
     handler.on_modified(event)
     handler.debounce_file.assert_not_called()
+
+def test_on_deleted_ignore_transient_file(tmp_path, capsys):
+    handler = SentinelHandler(tmp_path)
+    mock_timer = MagicMock()
+    temp_file = tmp_path / ".goutputstream-fake_temp"
+    event = FileDeletedEvent(src_path=str(temp_file))
+    handler.timers = {event.src_path : mock_timer}
+    handler.folder_path = tmp_path.resolve()
+    handler.current_hashes = {str(".goutputstream-fake_temp") : "abcd12345"}
+    handler.on_deleted(event=event)
+    captured = capsys.readouterr()
+
+    assert captured.out == ""
+    mock_timer.cancel.assert_not_called()
+    assert ".goutputstream-fake_temp" in handler.current_hashes
 
 def test_on_deleted_files(tmp_path, capsys):
     handler = SentinelHandler(tmp_path)
@@ -1120,7 +1187,3 @@ def test_on_moved_file_exclusion(tmp_path, capsys):
     assert "first.txt" not in handler.current_hashes #Current hash should be removed from my relative path
     assert returned is None #If my dest contains an excluded extension it returns None
     handler.debounce_file.assert_not_called()
-
-
-
-

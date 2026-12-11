@@ -140,9 +140,8 @@ class SentinelHandler(FileSystemEventHandler):
 
                 try:
                     if new_hash is None:
-                        print("SCAN IS REQUIRED")
-                        time.sleep(2)
-                        print("....")
+                        print("SCAN IS REQUIRED....")
+                        time.sleep(1)
                         return None
                     received_new_hash_from_initial_scan = new_hash #Get he hashes created on the initial scan by folderScan()
                     # Creating a temp json files
@@ -208,17 +207,18 @@ class SentinelHandler(FileSystemEventHandler):
                             os.remove(monitor_path)
                     sys.exit()
                 finally:
-                    is_cleaned = True
-                    for path in (monitor_tmp, baseline_path_tmp):
-                        try:
-                            os.remove(path)
-                        except FileNotFoundError:
-                            pass #File deleted or not created
-                        except OSError:
-                            is_cleaned = False
-                            logging.error("Deletion didn't succeed: %s", path)
-                    if is_cleaned:
-                        print("Clean up completed")
+                    if new_hash is not None:
+                        is_cleaned = True
+                        for path in (monitor_tmp, baseline_path_tmp):
+                            try:
+                                os.remove(path)
+                            except FileNotFoundError:
+                                pass #File deleted or not created
+                            except OSError:
+                                is_cleaned = False
+                                logging.error("Deletion didn't succeed: %s", path)
+                        if is_cleaned:
+                            print("Clean up completed")
 
         except json.JSONDecodeError:
             print("Invalid JSON")
@@ -348,21 +348,9 @@ class SentinelHandler(FileSystemEventHandler):
                 self.current_hashes[str(folder_to_rel)] = calculated_hash
             # We made sure that every relative file can be added to the dictionary and it's hash value with
             # relative file as a key.
-
         except FileNotFoundError:
             print(f"File not found : {path}")
 
-# handler = SentinelHandler()
-# path = "/home/amar/Documents"
-#
-# old_timer = Timer(1.0, lambda: None)
-# new_timer = Timer(1.0, lambda : None)
-#
-# handler.timers[path] = new_timer
-#
-# handler.calculate_after_delay(path, old_timer)
-#
-# print(handler.timers[path] is new_timer)
 
 def run_monitor(targeted_path):
     observer = Observer()  # Observer object which starts file observing

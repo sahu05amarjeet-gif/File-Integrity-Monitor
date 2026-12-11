@@ -53,8 +53,6 @@ def calculate_hash(file_path):
     return finalHash
 
 
-# def test_calculate_hash(tmp_path):
-
 def folderScan(userEnterFolderPath):
     new_hashes = {}
     skipped_list = []
@@ -129,11 +127,8 @@ def folderScan(userEnterFolderPath):
             global skipped_list_count
             skipped_list_count += 1
         if item.is_file() and (item.suffix.lower() != validateTheInput and item.suffix.lower() != validateDoubleInput):
-            # start = time.time() #To check how much time does a file takes to scanned
             finalHashValue = calculate_hash(item)
             new_hashes[relativePathStr] = finalHashValue
-            # end = time.time()
-            # print(f"{relativePathStr} took: {end - start:.2f} Seconds")
     if len(new_hashes) == 0 and len(skipped_list) == 0:  # Checks if the folder exists but it has no files
         print(f"'{userEnterFolderPath}' contains no Files")
         sys.exit()
@@ -203,7 +198,7 @@ def comparison(current_scan, skipped_scan, previous_scan):  # requires parameter
 
         if key not in current_scan and key not in skipped_scan:
             missingFile = key
-            print(f"File deleted: {missingFile}")
+            print(f"FILE DELETED ---> '{missingFile}'")
             global countDeletedFiles
             countDeletedFiles += 1
 
@@ -280,4 +275,3 @@ except KeyboardInterrupt:
     print("\nERROR : User stopped the program")
 # Note: Video files such as .mpv, .mp4 and .avi etc are currently excluded to reduce the scanning time.
 # They are intentionally skipped, not treated as deleted.
-# A future version may allow users to configure which file types are monitored or view skipped files individually.

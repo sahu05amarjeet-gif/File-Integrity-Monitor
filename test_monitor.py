@@ -1187,3 +1187,60 @@ def test_on_moved_file_exclusion(tmp_path, capsys):
     assert "first.txt" not in handler.current_hashes #Current hash should be removed from my relative path
     assert returned is None #If my dest contains an excluded extension it returns None
     handler.debounce_file.assert_not_called()
+
+def test_normal_to_temp_transient_on_moved(tmp_path):
+    handler = SentinelHandler(tmp_path)
+    mock_timer = MagicMock()
+    handler.debounce_file = MagicMock()
+    temp_src_file = tmp_path / "first.txt"
+    temp_dest_file = tmp_path / "second.kate-swp"
+    event = FileMovedEvent(src_path=str(temp_src_file), dest_path=str(temp_dest_file))
+    handler.timers = {event.src_path : mock_timer}
+    handler.folder_path = tmp_path.resolve()
+    handler.current_hashes = {str("first.txt") : "abcd1234"}
+    handler.on_moved(event=event)
+
+    assert "first.txt" in handler.current_hashes
+    mock_timer.cancel.assert_not_called() #If the file is moving from normal -> temp, then the file will stay and not update, the time will not be canceled
+    handler.debounce_file.assert_not_called()
+
+def test_temp_to_normal_transient_on_moved(tmp_path, capsys):
+    handler = SentinelHandler(tmp_path)
+    handler.debounce_file = MagicMock()
+    mock_timer = MagicMock()
+    src_temp_file = tmp_path / ".goutputstream-first_temp"
+    dest_temp_file = tmp_path / "second.pdf"
+    event = FileMovedEvent(src_path=str(src_temp_file), dest_path=str(dest_temp_file))
+    handler.timers = {event.src_path : mock_timer}
+    handler.folder_path = tmp_path.resolve()
+    handler.current_hashes = {str(".goutputstream-first_temp") : "abcd1234"}
+    handler.on_moved(event)
+    captured = capsys.readouterr()
+
+    assert ".goutputstream-first_temp" not in handler.current_hashes #Temp shouldn't be inside the hash
+    mock_timer.cancel.assert_called_once() #Removing and calling cancel() for the temp file once
+    assert f"File modified: {event.dest_path}" in captured.out #File modified was caught in it.
+    handler.debounce_file.assert_called_once_with(event.dest_path) #Debounce called once for normal file
+
+def test_temp_to_temp_transient_on_moved(tmp_path, capsys):
+    handler = SentinelHandler(tmp_path)
+    mock_timer = MagicMock()
+    handler.debounce_file = MagicMock()
+    src_temp_file = tmp_path / ".goutputstream-first_temp"
+    dest_temp_file = tmp_path / "second.kate-swp"
+    event = FileMovedEvent(src_path=str(src_temp_file), dest_path=str(dest_temp_file))
+    handler.timers = {event.src_path : mock_timer, #Both the src and dest path shouldn't exist
+                      event.dest_path : mock_timer}
+    handler.folder_path = tmp_path.resolve() #Makes the temp path as absolute
+    handler.current_hashes = {str(".goutputstream-first_temp") : "abcd1234",
+                              str("second.kate-swp") : "xyz3312"}
+    handler.on_moved(event=event)
+
+    captured = capsys.readouterr()
+    assert ".goutputstream-first_temp" not in handler.current_hashes
+    assert "second.kate-swp" not in handler.current_hashes
+    assert mock_timer.cancel.call_count == 2 #Cancel called twice
+    handler.debounce_file.assert_not_called()
+    assert event.src_path not in handler.timers
+    assert event.dest_path not in handler.timers
+    assert captured.out is ""

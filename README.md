@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/sentinelfs-banner.png"
+  <img src="docs/images/sentinelfs-bannerr.png"
        alt="SentinelFS - File Integrity Monitoring"
        width="100%">
 </p>

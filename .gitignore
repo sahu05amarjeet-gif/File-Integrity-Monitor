@@ -1,5 +1,24 @@
-__pycache__/
-*.pyc
+# Virtual environments
 .venv/
 venv/
-Practice/monitor.json
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Pytest
+.pytest_cache/
+.coverage
+htmlcov/
+
+# IDE
+.idea/
+
+# Environment variables and secrets
+.env
+.env.*
+
+# Runtime-generated files
+monitor.json
+baseline_auth.json
